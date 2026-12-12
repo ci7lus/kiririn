@@ -1,14 +1,17 @@
+import type { ResourceCacheRequest } from "./resource-store";
 import { WebToNativeMessage } from "./types";
 
 declare global {
     interface Window {
         webkit?: {
             messageHandlers?: {
+                html5Host?: { postMessage(message: unknown): void };
+                html5Cache?: { postMessage(message: ResourceCacheRequest & { document: string }): Promise<unknown> };
                 bml?: { postMessage: (message: unknown) => void };
             };
         };
         kiririnBML?: {
-            onNativeMessage: (message: unknown) => void;
+            onNativeMessage: (message: unknown) => boolean | void;
         };
         // ネイティブ側がWKUserScript(atDocumentStart)で注入する設定。
         // BMLBrowser生成時に確定している必要がある値だけをここで受け取る。

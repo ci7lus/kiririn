@@ -1,16 +1,33 @@
+const fs = require("fs");
 const path = require("path");
 const webpack = require("webpack");
+
+const staticAssets = {
+  "bml.html": "static/bml.html",
+  "libaribhtml5.LICENSE.txt": "node_modules/libaribhtml5/LICENSE",
+  "libaribhtml5.NOTICES.md": "node_modules/libaribhtml5/THIRD_PARTY_NOTICES.md",
+};
 
 module.exports = {
   entry: {
     bml: "./src/index.ts",
+    html5: "./src/html5.ts",
   },
   output: {
     path: path.resolve(__dirname, "dist"),
     filename: "[name].js",
+    clean: true,
   },
   module: {
     rules: [
+      {
+        test: /libaribhtml5[\\/]dist[\\/]sdk[\\/]libaribhtml5\.mjs$/,
+        enforce: "pre",
+        use: [
+          path.resolve(__dirname, "libaribhtml5-identity-loader.cjs"),
+          path.resolve(__dirname, "libaribhtml5-native-navigation-loader.cjs"),
+        ],
+      },
       {
         test: /web-bml[\\/]client[\\/]resource\.ts$/,
         enforce: "pre",
@@ -40,10 +57,17 @@ module.exports = {
     // walk from their directory never reaches ours - make it explicit.
     modules: [path.resolve(__dirname, "node_modules"), "node_modules"],
   },
-  // hidden-source-map emits the .map without the sourceMappingURL comment, so
-  // WKWebView's inspector doesn't try (and fail, on file:// origin) to load it.
-  devtool: "hidden-source-map",
+  devtool: false,
   plugins: [
+    function staticBroadcastAssets(compiler) {
+      compiler.hooks.thisCompilation.tap("StaticBroadcastAssets", (compilation) => {
+        for (const [name, file] of Object.entries(staticAssets)) {
+          const source = path.resolve(__dirname, file);
+          compilation.fileDependencies.add(source);
+          compilation.emitAsset(name, new webpack.sources.RawSource(fs.readFileSync(source)));
+        }
+      });
+    },
     // The PMT section parser in @chinachu/aribts uses the global Buffer.
     new webpack.ProvidePlugin({ Buffer: ["buffer", "Buffer"] }),
   ],
