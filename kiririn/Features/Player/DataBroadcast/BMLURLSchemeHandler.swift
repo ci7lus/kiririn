@@ -215,6 +215,14 @@ final class BMLURLSchemeHandler: NSObject, WKURLSchemeHandler {
                 target.scheme == "http" || target.scheme == "https"
             else { throw URLError(.badURL) }
             var upstream = URLRequest(url: target)
+            if let userAgent = originalRequest.value(forHTTPHeaderField: "User-Agent"),
+                !userAgent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                upstream.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+            } else {
+                upstream.setValue(
+                    KiririnUserAgent.urlSessionUserAgent, forHTTPHeaderField: "User-Agent")
+            }
             upstream.setValue("*/*", forHTTPHeaderField: "Accept")
             upstream.setValue("ja", forHTTPHeaderField: "Accept-Language")
             upstream.setValue("no-cache", forHTTPHeaderField: "Pragma")
