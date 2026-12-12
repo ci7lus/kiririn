@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>KiririnGitCommitHash</key>
-	<string>$(KIRIRIN_GIT_COMMIT_HASH)</string>
+	<string>KIRIRIN_GIT_COMMIT_HASH</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>ローカルネットワーク上のサーバーとの通信と、リモコンに使用します。</string>
 	<key>NSBonjourServices</key>

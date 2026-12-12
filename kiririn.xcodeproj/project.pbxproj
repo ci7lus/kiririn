@@ -179,11 +179,11 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 105FC59D2E9EAD3200EA8BCF /* Build configuration list for PBXNativeTarget "kiririn" */;
 			buildPhases = (
+				CE7AFB8D3004E4C600D07C44 /* Generate Git Commit Hash */,
 				105FC5762E9EAD3100EA8BCF /* Sources */,
 				105FC5772E9EAD3100EA8BCF /* Frameworks */,
 				105FC5782E9EAD3100EA8BCF /* Resources */,
 				CE98D0EB2F6C663C006F92FF /* Embed Frameworks */,
-				CE7AFB8D3004E4C600D07C44 /* Set Git Commit Hash */,
 				CE4442852FB88B010092C2BF /* ShellScript */,
 			);
 			buildRules = (
@@ -361,7 +361,7 @@
 			shellPath = /bin/sh;
 			shellScript = "xcrun swift-format format --in-place --recursive \"$SRCROOT\"\n";
 		};
-		CE7AFB8D3004E4C600D07C44 /* Set Git Commit Hash */ = {
+		CE7AFB8D3004E4C600D07C44 /* Generate Git Commit Hash */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -370,15 +370,17 @@
 			inputFileListPaths = (
 			);
 			inputPaths = (
+				"$(SRCROOT)/misc/generate-git-commit-header.sh",
 			);
-			name = "Set Git Commit Hash";
+			name = "Generate Git Commit Hash";
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(DERIVED_FILE_DIR)/KiririnGitCommitHash.h",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\n\ninfo_plist=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\n\nif [ ! -f \"$info_plist\" ]; then\n    echo \"Git commit hash: Info.plist not found at $info_plist; keeping the existing value\"\n    exit 0\nfi\n\nif ! git_hash=$(git -C \"$SRCROOT\" rev-parse --short=7 HEAD 2>/dev/null); then\n    echo \"Git commit hash unavailable; keeping the existing Info.plist value\"\n    exit 0\nfi\n\n/usr/libexec/PlistBuddy -c \"Set :KiririnGitCommitHash $git_hash\" \"$info_plist\" 2>/dev/null || \\\n    /usr/libexec/PlistBuddy -c \"Add :KiririnGitCommitHash string $git_hash\" \"$info_plist\"\n";
+			shellScript = "/bin/sh \"$SRCROOT/misc/generate-git-commit-header.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -590,6 +592,8 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_PREFIX_HEADER = "$(DERIVED_FILE_DIR)/KiririnGitCommitHash.h";
+				INFOPLIST_PREPROCESS = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.4;
 				KIRIRIN_GIT_COMMIT_HASH = "-";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
@@ -665,6 +669,8 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_PREFIX_HEADER = "$(DERIVED_FILE_DIR)/KiririnGitCommitHash.h";
+				INFOPLIST_PREPROCESS = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.4;
 				KIRIRIN_GIT_COMMIT_HASH = "-";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
