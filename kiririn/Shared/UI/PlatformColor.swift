@@ -1,5 +1,16 @@
 import SwiftUI
 
+/// 明るい映像や画像の上で白い文字と記号を読めるようにする下地。
+struct MediaControlBackground: ShapeStyle {
+    var standardOpacity: Double = 0.65
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        if environment.accessibilityReduceTransparency { return .black }
+        return .black.opacity(
+            environment.colorSchemeContrast == .increased ? 0.85 : standardOpacity)
+    }
+}
+
 extension Color {
     static let accentText = Color("PinkAccentText")
     static let primaryFill = Color("AccentColor")

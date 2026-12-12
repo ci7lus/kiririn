@@ -34,7 +34,8 @@ struct CaptureListView: View {
     #if os(macOS)
         private let gridMinimumWidth: CGFloat = 280
     #else
-        private let gridMinimumWidth: CGFloat = 160
+        @ScaledMetric(relativeTo: .caption) private var scaledGridWidth: CGFloat = 160
+        private var gridMinimumWidth: CGFloat { min(320, max(160, scaledGridWidth)) }
     #endif
     private var columns: [GridItem] {
         [GridItem(.adaptive(minimum: gridMinimumWidth, maximum: 320), spacing: 12, alignment: .top)]
@@ -413,6 +414,7 @@ private struct CaptureHistoryItemView: View {
     let onPlay: () -> Void
     let onDelete: () async -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedVariantIndex = 0
 
     private var selectedURL: URL {
@@ -423,98 +425,103 @@ private struct CaptureHistoryItemView: View {
         fileURLs.count
     }
 
+    private var thumbnailLabel: String {
+        let type = item.type == .video ? "動画" : "画像"
+        return [type, item.programName ?? "名称未設定", item.serviceName, item.displayDate]
+            .compactMap { $0 }.joined(separator: "、")
+    }
+
+    private var thumbnailHint: String {
+        if isSelectionMode { return isSelected ? "選択を解除します" : "選択します" }
+        return item.type == .video ? "再生します" : "プレビューを開きます"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            thumbnailArea
-                .frame(minHeight: 100, maxHeight: 150)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if isSelectionMode {
-                        onSelectionToggle()
-                    } else if item.type == .video {
-                        onPlay()
-                    } else {
-                        previewURL = selectedURL
-                    }
+            Button {
+                if isSelectionMode {
+                    onSelectionToggle()
+                } else if item.type == .video {
+                    onPlay()
+                } else {
+                    previewURL = selectedURL
                 }
-                .gesture(
-                    variantCount > 1
-                        ? DragGesture(minimumDistance: 30, coordinateSpace: .local)
-                            .onEnded { value in
-                                if value.translation.width < 0 {
-                                    if selectedVariantIndex < variantCount - 1 {
-                                        selectedVariantIndex += 1
-                                    }
-                                } else if value.translation.width > 0 {
-                                    if selectedVariantIndex > 0 {
-                                        selectedVariantIndex -= 1
-                                    }
-                                }
-                            }
-                        : nil
-                )
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .overlay { overlayArea }
-                .overlay(alignment: .bottomLeading) {
-                    if isSelectionMode {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(isSelected ? Color.accentColor : .white.opacity(0.9))
-                            .shadow(radius: 2)
-                            .padding(6)
-                    }
+            } label: {
+                thumbnailArea
+                    .frame(minHeight: 100, maxHeight: 150)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(thumbnailLabel)
+            .accessibilityHint(thumbnailHint)
+            .accessibilityValue(
+                variantCount > 1 ? "\(variantCount)枚中\(selectedVariantIndex + 1)枚目" : ""
+            )
+            .accessibilityAddTraits(isSelectionMode && isSelected ? .isSelected : [])
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay { overlayArea }
+            .overlay(alignment: .bottomLeading) {
+                if isSelectionMode {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .background(MediaControlBackground(), in: Circle())
+                        .padding(6)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
-                .frame(maxWidth: .infinity)
+            }
+            .highPriorityGesture(
+                variantCount > 1
+                    ? DragGesture(minimumDistance: 30)
+                        .onEnded { value in
+                            let delta = value.translation
+                            guard abs(delta.width) > abs(delta.height) else { return }
+                            let next = selectedVariantIndex + (delta.width < 0 ? 1 : -1)
+                            if fileURLs.indices.contains(next) { selectedVariantIndex = next }
+                        }
+                    : nil
+            )
+            .frame(maxWidth: .infinity)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.programName ?? "名称未設定")
                     .broadcastFont(.caption, weight: .semibold)
-                    .lineLimit(2)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                     .multilineTextAlignment(.leading)
 
                 Text(item.displayDate)
-                    .font(.system(size: 10))
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
 
                 if let serviceName = item.serviceName {
                     Text(serviceName)
-                        .font(.system(size: 10))
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 }
             }
             .padding(.horizontal, 2)
+            .accessibilityHidden(true)
         }
         .contextMenu {
             Button {
                 copyCurrentVariantToClipboard()
             } label: {
-                Label {
-                    Text("コピー")
-                } icon: {
-                    accentMenuIcon(systemName: "doc.on.doc")
-                }
+                Label("コピー", systemImage: "doc.on.doc")
             }
 
             Button {
                 revealCaptureItemInSystemFiles(selectedURL)
             } label: {
-                Label {
-                    Text(captureRevealButtonTitle)
-                } icon: {
-                    accentMenuIcon(systemName: "folder")
-                }
+                Label(captureRevealButtonTitle, systemImage: "folder")
             }
 
             Button(role: .destructive) {
                 Task { await onDelete() }
             } label: {
-                Label {
-                    Text("削除")
-                } icon: {
-                    accentMenuIcon(systemName: "trash")
-                }
+                Label("削除", systemImage: "trash")
             }
         }
         .onChange(of: item.variantPaths) {
@@ -531,71 +538,75 @@ private struct CaptureHistoryItemView: View {
         }
     }
 
+    private func thumbnailControl(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 30, height: 30)
+            .background(MediaControlBackground(), in: Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
     @ViewBuilder
     private var overlayArea: some View {
-        VStack {
+        VStack(spacing: 0) {
             if variantCount > 1 {
                 HStack(spacing: 0) {
                     Button {
-                        if selectedVariantIndex > 0 { selectedVariantIndex -= 1 }
+                        selectedVariantIndex -= 1
                     } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(8)
-                            .background(.black.opacity(0.45), in: Circle())
+                        thumbnailControl("chevron.left")
                     }
                     .buttonStyle(.plain)
-                    .opacity(selectedVariantIndex > 0 ? 1 : 0.3)
+                    .accessibilityLabel("前の画像")
+                    .disabled(selectedVariantIndex == 0)
 
                     Spacer()
 
                     Text("\(selectedVariantIndex + 1) / \(variantCount)")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(.black.opacity(0.45), in: Capsule())
+                        .background(MediaControlBackground(), in: Capsule())
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
 
                     Spacer()
 
                     Button {
-                        if selectedVariantIndex < variantCount - 1 { selectedVariantIndex += 1 }
+                        selectedVariantIndex += 1
                     } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(8)
-                            .background(.black.opacity(0.45), in: Circle())
+                        thumbnailControl("chevron.right")
                     }
                     .buttonStyle(.plain)
-                    .opacity(selectedVariantIndex < variantCount - 1 ? 1 : 0.3)
+                    .accessibilityLabel("次の画像")
+                    .disabled(selectedVariantIndex >= variantCount - 1)
                 }
-                .padding(.horizontal, 6)
-                .padding(.top, 6)
             }
 
-            Spacer()
+            Spacer(minLength: 0)
 
             HStack(alignment: .bottom, spacing: 4) {
-                if item.type == .video {
+                if item.type == .video && !isSelectionMode {
                     Image(systemName: "video.fill")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.white)
                         .padding(4)
-                        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+                        .background(MediaControlBackground(), in: RoundedRectangle(cornerRadius: 4))
+                        .padding(6)
+                        .accessibilityHidden(true)
                 }
                 Spacer()
                 ShareLink(item: selectedURL) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(8)
-                        .background(Color.black.opacity(0.45), in: Circle())
+                    thumbnailControl("square.and.arrow.up")
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("共有")
             }
-            .padding(6)
         }
     }
 
@@ -662,7 +673,6 @@ private struct VideoThumbnailView: View {
                 .font(.system(size: 32))
                 .foregroundStyle(.white.opacity(0.8))
         }
-        .accessibilityLabel(url.lastPathComponent)
         .task(id: url) {
             guard !isTSFile else { return }
             isLoading = true
