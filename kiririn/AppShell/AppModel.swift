@@ -13,7 +13,7 @@ final class AppModel {
 
     private static let loggingBootstrapToken: Void = {
         LoggingSystem.bootstrap { label in
-            var handler = StreamLogHandler.standardOutput(label: label)
+            var handler = CredentialRedactingLogHandler(label: label)
             #if DEBUG
                 handler.logLevel = .debug
             #else

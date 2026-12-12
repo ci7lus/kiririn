@@ -51,11 +51,13 @@ struct APIClientDiagnosticsTests {
             #expect(diagnostic.reason.contains("dataCorrupted"))
             #expect(diagnostic.detail.contains("contentType=application/json"))
             #expect(diagnostic.detail.contains("errorIndex=\(expectedIndex)"))
+            #expect(!diagnostic.detail.contains("snippet="))
             #expect(diagnostic.snippet?.contains("\\u{001D}") == true)
             #expect(diagnostic.snippet?.contains("[1D]") == true)
 
             let apiError = APIError.decodingError(diagnostic)
             let feedback = apiError.feedbackContent
+            #expect(!String(describing: apiError).contains("[1D]"))
             #expect(apiError.briefDescription == "データの解析に失敗しました(byte \(expectedIndex))")
             #expect(feedback.title == "データの解析に失敗しました")
             #expect(
@@ -90,6 +92,8 @@ struct APIClientDiagnosticsTests {
         #expect(diagnostic.statusCode == 400)
         #expect(diagnostic.contentType == "application/json")
         #expect(diagnostic.responseBody?.contains("invalid token") == true)
+        #expect(!diagnostic.detail.contains("invalid token"))
+        #expect(!String(describing: apiError).contains("invalid token"))
         #expect(apiError.briefDescription == "HTTPエラー: 400 bad request")
         #expect(feedback.title == "HTTPエラー")
         #expect(feedback.fields.contains(.init(label: "ステータス", value: "400 bad request")))
