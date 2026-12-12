@@ -17,7 +17,7 @@ struct PluginList_macOS: View {
                 "プラグインがありません",
                 systemImage: "puzzlepiece.extension",
                 description: Text("追加は")
-                    + Text(Image(systemName: "plus")).foregroundStyle(Color.accentColor)
+                    + Text(Image(systemName: "plus"))
                     + Text("ボタンから行えます")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)

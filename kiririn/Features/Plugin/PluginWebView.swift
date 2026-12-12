@@ -54,6 +54,7 @@ struct PluginWebView: PluginWebViewRepresentable {
         contentController.add(weakHandler, name: "kiririn")
 
         config.userContentController = contentController
+        BundledWebFont.install(in: config)
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isInspectable = true

@@ -68,7 +68,6 @@ struct PluginOverlayView: View {
 
     @State private var isCrashed = false
     @State private var lastError: String?
-    @State private var isDetailsExpanded = false
     @State private var pendingDeeplinkURL: URL?
     @State private var deeplinkToken = 0
     @State private var manualReloadToken = 0
@@ -245,14 +244,12 @@ struct PluginOverlayView: View {
     }
 
     private func handleWebContentProcessCrash() {
-        isDetailsExpanded = false
         isCrashed = true
     }
 
     private func resetCrashState() {
         isCrashed = false
         lastError = nil
-        isDetailsExpanded = false
     }
 
     @ViewBuilder
@@ -264,67 +261,13 @@ struct PluginOverlayView: View {
             ZStack {
                 Color.black.opacity(0.24)
 
-                VStack(spacing: 16) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.largeTitle)
-                        .foregroundStyle(.yellow)
-                    VStack(spacing: 4) {
-                        Text("プラグインがクラッシュしました")
-                            .font(.headline)
-                        Text("レンダープロセスが停止したか、予期しないエラーが発生しました")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    if let lastError {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Button {
-                                withAnimation {
-                                    isDetailsExpanded.toggle()
-                                }
-                            } label: {
-                                HStack {
-                                    Text("スタックトレースを表示")
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .rotationEffect(.degrees(isDetailsExpanded ? 90 : 0))
-                                }
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-
-                            if isDetailsExpanded {
-                                ScrollView {
-                                    Text(lastError)
-                                        .font(.system(.caption, design: .monospaced))
-                                        .multilineTextAlignment(.leading)
-                                        .padding(8)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.black.opacity(0.1))
-                                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                                }
-                                .frame(maxHeight: 200)
-                            }
-                        }
-                        .padding(.horizontal)
-                        .frame(maxWidth: 400)
-                    }
-
-                    Button("再読み込み", action: reloadAfterCrash)
-                        .buttonStyle(.borderedProminent)
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 24)
-                .frame(maxWidth: 440)
-                .background(
-                    .regularMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                ReloadErrorView(
+                    title: "プラグインがクラッシュしました",
+                    message: "レンダープロセスが停止したか、予期しないエラーが発生しました",
+                    details: lastError,
+                    detailsTitle: "スタックトレースを表示",
+                    onReload: reloadAfterCrash
                 )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08))
-                }
-                .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
