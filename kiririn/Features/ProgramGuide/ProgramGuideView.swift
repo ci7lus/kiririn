@@ -439,6 +439,16 @@ struct ProgramGuideView: View {
                 nowLineOpacity: timelineOffsetHours == 0 ? 1.0 : 0.5,
                 nowLineWidth: max(viewportWidth, contentWidth) - timeRulerWidth,
                 viewportModel: viewportModel,
+                viewport: {
+                    CGRect(
+                        x: max(0, offsetTracker.horizontalOffset),
+                        y: max(0, viewportModel.verticalOffset),
+                        width: max(1, viewportWidth - timeRulerWidth),
+                        height: max(1, viewportHeight - sectionHeaderHeight))
+                },
+                scrollTo: { point in
+                    scrollPosition.scrollTo(x: point.x, y: point.y)
+                },
                 selectedProgram: $selectedProgram
             )
         }
@@ -518,11 +528,12 @@ struct ProgramGuideView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
                 .background(
-                    isSelected ? Color.accentColor : Color.kiririnSecondarySystemBackground,
+                    isSelected ? Color.primaryFill : Color.kiririnSecondarySystemBackground,
                     in: Capsule()
                 )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help(label)
     }
 
@@ -874,7 +885,10 @@ struct ProgramGuideView: View {
 
             favoriteButton(for: service)
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, 10)
+        #if os(macOS)
+            .padding(.trailing, 10)
+        #endif
         .frame(width: channelColumnWidth, height: sectionHeaderHeight, alignment: .leading)
         .background(Color.kiririnSecondarySystemBackground)
         .overlay(alignment: .leading) {
@@ -1165,8 +1179,13 @@ struct ProgramGuideView: View {
         } label: {
             Image(systemName: isFavorite ? "star.fill" : "star")
                 .imageScale(.medium)
-                .foregroundStyle(isFavorite ? .yellow : .secondary)
-                .frame(width: 24, height: 24)
+                .foregroundStyle(isFavorite ? Color.favorite : .secondary)
+                #if os(iOS)
+                    .frame(width: 44, height: 44)
+                #else
+                    .frame(width: 24, height: 24)
+                #endif
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isFavorite ? "お気に入り解除" : "お気に入り追加")

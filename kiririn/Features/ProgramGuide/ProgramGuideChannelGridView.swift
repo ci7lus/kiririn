@@ -11,6 +11,8 @@ struct ProgramGuideChannelGridView: View {
     let nowLineOpacity: Double
     let nowLineWidth: CGFloat
     let viewportModel: ProgramGuideViewportModel
+    let viewport: () -> CGRect
+    let scrollTo: (CGPoint) -> Void
     @Binding var selectedProgram: ProgramSelection?
 
     var body: some View {
@@ -35,6 +37,7 @@ struct ProgramGuideChannelGridView: View {
                 ForEach(channels) { channel in
                     ProgramChannelColumnView(
                         channelId: channel.id,
+                        channelName: channel.service.name,
                         programs: channel.programs,
                         timelineStart: timelineStart,
                         timelineEnd: timelineEnd,
@@ -56,7 +59,7 @@ struct ProgramGuideChannelGridView: View {
 
             if nowLineYOffset >= 0 && nowLineYOffset < timelineHeight {
                 Rectangle()
-                    .fill(Color.accentColor)
+                    .fill(Color.accentText)
                     .opacity(nowLineOpacity)
                     .frame(width: nowLineWidth, height: 3)
                     .offset(y: nowLineYOffset - 1.5)
@@ -64,6 +67,7 @@ struct ProgramGuideChannelGridView: View {
                     .zIndex(1800)
             }
         }
+        .modifier(ProgramGuideKeyboardNavigation(grid: self))
     }
 
     private var gridWidth: CGFloat {
