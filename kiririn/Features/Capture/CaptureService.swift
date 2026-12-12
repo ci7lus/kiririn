@@ -46,6 +46,11 @@ final class CaptureService: ObservableObject {
     private let logger = Logging.Logger(label: "CaptureService")
 
     @Published var captureFolder: URL?
+    @Published var imageSettings: CaptureImageSettings {
+        didSet {
+            imageSettings.save(to: AppEnvironment.defaults)
+        }
+    }
     @Published var shouldIncludeIniCloudBackup: Bool {
         didSet {
             AppEnvironment.defaults.set(shouldIncludeIniCloudBackup, forKey: iCloudBackupKey)
@@ -69,6 +74,11 @@ final class CaptureService: ObservableObject {
             AppEnvironment.defaults.set(clipboardTarget.rawValue, forKey: clipboardTargetKey)
         }
     }
+    @Published var shouldCompositeCaptions: Bool {
+        didSet {
+            AppEnvironment.defaults.set(shouldCompositeCaptions, forKey: compositeCaptionsKey)
+        }
+    }
     @Published var shouldCompositeDataBroadcast: Bool {
         didSet {
             AppEnvironment.defaults.set(
@@ -86,6 +96,7 @@ final class CaptureService: ObservableObject {
     private let copyCaptureToClipboardKey = "kiririn.capture.copy_to_clipboard"
     private let compositePluginOverlayKey = "kiririn.capture.composite_plugin_overlay"
     private let clipboardTargetKey = "kiririn.capture.clipboard_target"
+    private let compositeCaptionsKey = "kiririn.capture.composite_captions"
     private let compositeDataBroadcastKey = "kiririn.capture.composite_data_broadcast"
     private var cacheStore: CacheStore?
     private var activeScopedFolderURL: URL?
@@ -95,6 +106,7 @@ final class CaptureService: ObservableObject {
     }
 
     init() {
+        self.imageSettings = CaptureImageSettings.load(from: AppEnvironment.defaults)
         self.shouldIncludeIniCloudBackup = AppEnvironment.defaults.bool(forKey: iCloudBackupKey)
         self.shouldCopyCaptureToClipboard = AppEnvironment.defaults.bool(
             forKey: copyCaptureToClipboardKey)
@@ -107,6 +119,8 @@ final class CaptureService: ObservableObject {
             ) ?? .original
         self.shouldCompositeDataBroadcast = AppEnvironment.defaults.bool(
             forKey: compositeDataBroadcastKey)
+        self.shouldCompositeCaptions =
+            AppEnvironment.defaults.object(forKey: compositeCaptionsKey) as? Bool ?? true
         loadCaptureFolder()
         updateiCloudBackupExclusion()
     }
@@ -130,21 +144,22 @@ final class CaptureService: ObservableObject {
         applyMetadata(
             to: tempURL, programName: programName, serviceName: serviceName, caption: caption,
             date: broadcastTime)
+        let fileExtension = tempURL.pathExtension
         let savedPath: String
         if isExternalFolderSelected {
             do {
                 savedPath = try saveToFolder(
                     tempURL: tempURL, programName: programName, serviceName: serviceName,
-                    extension: "jpg")
+                    extension: fileExtension)
             } catch {
                 savedPath = try saveToSandbox(
                     tempURL: tempURL, programName: programName, serviceName: serviceName,
-                    extension: "jpg")
+                    extension: fileExtension)
             }
         } else {
             savedPath = try saveToSandbox(
                 tempURL: tempURL, programName: programName, serviceName: serviceName,
-                extension: "jpg")
+                extension: fileExtension)
         }
         let item = await addToHistory(
             path: savedPath, type: .image, programName: programName, serviceName: serviceName,
@@ -619,13 +634,16 @@ final class CaptureService: ObservableObject {
                 priority: .userInitiated,
                 operation: { () -> URL? in
                     guard let baseSource = CGImageSourceCreateWithURL(baseURL as CFURL, nil),
-                        let baseImage = CGImageSourceCreateImageAtIndex(baseSource, 0, nil)
+                        let baseImage = CGImageSourceCreateImageAtIndex(
+                            baseSource, 0,
+                            [kCGImageSourceDecodeRequest: kCGImageSourceDecodeToSDR] as CFDictionary
+                        )
                     else { return nil }
 
                     let compositeImage: CGImage?
                     if let layout = dataBroadcastLayout {
                         // データ放送合成: canvasSize に videoFrame 位置に動画を配置し、データ放送を重ねる
-                        compositeImage = CaptureService.compositeDataBroadcast(
+                        compositeImage = DataBroadcastCaptureCompositor.composite(
                             video: baseImage,
                             dataBroadcast: overlayImage,
                             layout: layout
@@ -702,44 +720,7 @@ final class CaptureService: ObservableObject {
         return context.makeImage()
     }
 
-    /// データ放送合成用: canvasSize のキャンバスに videoFrame 位置に動画を配置し、データ放送を重ねる
-    private nonisolated static func compositeDataBroadcast(
-        video: CGImage,
-        dataBroadcast: CGImage,
-        layout: DataBroadcastCaptureLayout
-    ) -> CGImage? {
-        let width = Int(layout.canvasSize.width.rounded())
-        let height = Int(layout.canvasSize.height.rounded())
-        guard width > 0, height > 0 else { return nil }
-        guard
-            let context = CGContext(
-                data: nil,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )
-        else { return nil }
-
-        // 背景を黒で塗りつぶし
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-
-        // videoFrame 位置に動画を配置
-        let videoFrame = CaptureImageGeometry.bitmapFrame(
-            fromTopLeft: layout.videoFrame,
-            canvasHeight: CGFloat(height)
-        )
-        context.draw(video, in: videoFrame)
-
-        // データ放送を全体に重ねる
-        context.draw(dataBroadcast, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return context.makeImage()
-    }
-
-    private nonisolated static func hasVisibleContent(in image: CGImage) -> Bool {
+    nonisolated static func hasVisibleContent(in image: CGImage) -> Bool {
         let width = image.width
         let height = image.height
         guard width > 0, height > 0 else { return false }
@@ -817,45 +798,13 @@ final class CaptureService: ObservableObject {
         date: Date?,
         overlayPluginManifestIDsCSV: String? = nil
     ) {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-            let type = CGImageSourceGetType(source)
-        else { return }
-
-        let properties =
-            (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]) ?? [:]
-        let metadata = NSMutableDictionary(dictionary: properties)
-        let iptc = (metadata[kCGImagePropertyIPTCDictionary] as? [CFString: Any]) ?? [:]
-        let mutableIptc = NSMutableDictionary(dictionary: iptc)
-
-        if let programName = programName {
-            mutableIptc[kCGImagePropertyIPTCHeadline] = programName
+        do {
+            try CaptureImageFile.applyMetadata(
+                to: url, programName: programName, serviceName: serviceName, caption: caption,
+                date: date, overlayPluginManifestIDsCSV: overlayPluginManifestIDsCSV)
+        } catch {
+            logger.warning("capture metadata update failed: \(error)")
         }
-        if let serviceName = serviceName {
-            mutableIptc[kCGImagePropertyIPTCCredit] = serviceName
-        }
-        if let caption = caption, !caption.isEmpty {
-            mutableIptc[kCGImagePropertyIPTCCaptionAbstract] = caption
-        }
-        if let date = date {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyyMMdd"
-            mutableIptc[kCGImagePropertyIPTCDateCreated] = formatter.string(from: date)
-            formatter.dateFormat = "HHmmss"
-            mutableIptc[kCGImagePropertyIPTCTimeCreated] = formatter.string(from: date)
-        }
-        if let overlayPluginManifestIDsCSV {
-            mutableIptc[kCGImagePropertyIPTCSpecialInstructions] =
-                "overlay_plugin_manifest_ids=\(overlayPluginManifestIDsCSV)"
-            mutableIptc[kCGImagePropertyIPTCKeywords] = [overlayPluginManifestIDsCSV]
-        }
-
-        metadata[kCGImagePropertyIPTCDictionary] = mutableIptc
-
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, type, 1, nil) else {
-            return
-        }
-        CGImageDestinationAddImageFromSource(destination, source, 0, metadata as CFDictionary)
-        CGImageDestinationFinalize(destination)
     }
 
     private func joinedOverlayManifestIDs(_ ids: [String]) -> String? {

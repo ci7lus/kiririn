@@ -8,29 +8,6 @@ import WebKit
     import UIKit
 #endif
 
-struct DataBroadcastCaptureLayout {
-    let sourceFrame: CGRect
-    let canvasSize: CGSize
-    let videoFrame: CGRect
-
-    init?(sourceFrame: CGRect, videoFrame: CGRect, outputHeight: CGFloat) {
-        guard sourceFrame.width > 0, sourceFrame.height > 0,
-            videoFrame.width > 0, videoFrame.height > 0,
-            outputHeight > 0
-        else { return nil }
-
-        let scale = outputHeight / sourceFrame.height
-        self.sourceFrame = sourceFrame
-        self.canvasSize = CGSize(width: sourceFrame.width * scale, height: outputHeight)
-        self.videoFrame = CGRect(
-            x: (videoFrame.minX - sourceFrame.minX) * scale,
-            y: (videoFrame.minY - sourceFrame.minY) * scale,
-            width: videoFrame.width * scale,
-            height: videoFrame.height * scale
-        )
-    }
-}
-
 struct DataBroadcastCaptureSnapshot {
     let image: CGImage
     let layout: DataBroadcastCaptureLayout
