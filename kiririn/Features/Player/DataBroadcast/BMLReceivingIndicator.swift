@@ -1,5 +1,5 @@
 /// 実機の画面下に出る「データ取得中...」「通信中...」表示。
-enum BMLReceivingIndicator: Equatable {
+nonisolated enum BMLReceivingIndicator: Equatable {
     case receiving
     case networking
 

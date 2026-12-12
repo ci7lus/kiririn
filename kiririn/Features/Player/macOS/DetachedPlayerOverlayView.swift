@@ -74,18 +74,21 @@
                                     player: player,
                                     isPipEnabled: playerState.isPipEnabled,
                                     isPlaying: playerState.isPlaying,
-                                    onPipAvailableChanged: { [weak playerState] available in
-                                        if playerState?.isPipAvailable != available {
-                                            playerState?.isPipAvailable = available
+                                    onPipAvailableChanged: {
+                                        [weak playbackState = playerState] available in
+                                        if playbackState?.isPipAvailable != available {
+                                            playbackState?.isPipAvailable = available
                                         }
                                     },
-                                    onPipEnabledChanged: { [weak playerState] enabled in
-                                        if playerState?.isPipEnabled != enabled {
-                                            playerState?.isPipEnabled = enabled
+                                    onPipEnabledChanged: {
+                                        [weak playbackState = playerState] enabled in
+                                        if playbackState?.isPipEnabled != enabled {
+                                            playbackState?.isPipEnabled = enabled
                                         }
                                     },
-                                    onDrawableReady: { [weak playerState] boundPlayer in
-                                        playerState?.playerDrawableDidBind(boundPlayer)
+                                    onDrawableReady: {
+                                        [weak playbackState = playerState] boundPlayer in
+                                        playbackState?.playerDrawableDidBind(boundPlayer)
                                     }
                                 )
                                 .frame(width: videoFrame.width, height: videoFrame.height)
