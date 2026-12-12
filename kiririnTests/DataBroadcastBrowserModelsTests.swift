@@ -19,6 +19,30 @@ import Testing
         #expect(BMLPageIdentity.page(of: nil) == nil)
     }
 
+    @Test func mmtFullScreenVideoStaysCenteredInPortrait() {
+        let layout = MMTDisplayLayout(
+            aspectRatio: 16.0 / 9, unitVideoRect: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let portrait = CGRect(x: 0, y: 0, width: 393, height: 759)
+        let stage = layout.stageFrame(in: portrait)
+        #expect(stage.midY == portrait.midY)
+        #expect(stage.width == portrait.width)
+        #expect(stage.height == 393.0 * 9 / 16)
+        #expect(layout.videoFrame(in: stage) == stage)
+    }
+
+    @Test func mmtInsetVideoFollowsTheSameStageAcrossRotation() {
+        let layout = MMTDisplayLayout(
+            aspectRatio: 16.0 / 9,
+            unitVideoRect: CGRect(x: 864.0 / 3840, y: 56.0 / 2160, width: 0.75, height: 0.75))
+        let expanded = CGRect(x: 0, y: 0, width: 480, height: 270)
+        let landscape = CGRect(x: 0, y: 0, width: 1200, height: 540)
+        #expect(layout.stageFrame(in: expanded) == expanded)
+        #expect(layout.videoFrame(in: expanded) == CGRect(x: 108, y: 7, width: 360, height: 202.5))
+        let stage = layout.stageFrame(in: landscape)
+        #expect(stage == CGRect(x: 120, y: 0, width: 960, height: 540))
+        #expect(layout.videoFrame(in: stage) == CGRect(x: 336, y: 14, width: 720, height: 405))
+    }
+
     @MainActor @Test func layoutPublishesOnlyTheLastRegionAfterChangesSettle() async throws {
         let layout = DataBroadcastLayout<CGRect?>(nil)
         let intermediate = CGRect(x: 20, y: 10, width: 400, height: 225)

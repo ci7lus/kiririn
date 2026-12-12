@@ -140,6 +140,11 @@ final class BMLURLSchemeHandler: NSObject, WKURLSchemeHandler {
         proxyTasks.removeValue(forKey: ObjectIdentifier(urlSchemeTask))?.cancel()
     }
 
+    static func script(named name: String) -> String? {
+        let url = URL(fileURLWithPath: "/\(name).js")
+        return resourceURL(for: url).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    }
+
     static func resourceURL(for requestURL: URL) -> URL? {
         let resourceName = requestURL.lastPathComponent
         guard !resourceName.isEmpty, resourceName == requestURL.path.dropFirst(),

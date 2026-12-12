@@ -1,5 +1,27 @@
+import CoreGraphics
 import Foundation
 import Observation
+
+/// MMTの映像枠は放送画面に対する比率で保持し、表示先の変更時にも同じ枠を使う。
+nonisolated struct MMTDisplayLayout {
+    let aspectRatio: CGFloat
+    let unitVideoRect: CGRect?
+
+    func stageFrame(in surface: CGRect) -> CGRect {
+        let width = min(surface.width, surface.height * aspectRatio)
+        let height = width / aspectRatio
+        return CGRect(
+            x: surface.midX - width / 2, y: surface.midY - height / 2,
+            width: width, height: height)
+    }
+
+    func videoFrame(in stage: CGRect) -> CGRect {
+        guard let rect = unitVideoRect else { return stage }
+        return CGRect(
+            x: stage.minX + rect.minX * stage.width, y: stage.minY + rect.minY * stage.height,
+            width: rect.width * stage.width, height: rect.height * stage.height)
+    }
+}
 
 @MainActor @Observable
 final class DataBroadcastLayout<Value: Equatable> {
