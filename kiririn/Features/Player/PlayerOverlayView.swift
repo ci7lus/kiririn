@@ -1184,10 +1184,19 @@ struct PlayerOverlayView_iOS: View {
     }
 
     @ViewBuilder
+    private func lowerContextList<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if #available(iOS 26, *) {
+            content().scrollEdgeEffectHidden(for: .top)
+        } else {
+            content()
+        }
+    }
+
+    @ViewBuilder
     private var lowerContextView: some View {
         TabView(selection: $lowerTabSelection) {
             if isLivePlayback {
-                NavigationStack {
+                lowerContextList {
                     PlayerProgramScheduleView(
                         service: livePlaybackService,
                         manager: manager,
@@ -1200,7 +1209,7 @@ struct PlayerOverlayView_iOS: View {
                 }
             }
 
-            NavigationStack {
+            lowerContextList {
                 CaptionHistoryView(playerState: playerState)
             }
             .tag("caption")
