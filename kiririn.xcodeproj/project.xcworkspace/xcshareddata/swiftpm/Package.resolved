@@ -1,5 +1,5 @@
 {
-  "originHash" : "af316ecdb6d9bb6e04cdab6284b3974dc6dd66ddfa71f8e29f48fae6e904df0d",
+  "originHash" : "d42c77fe69b344e5c98f8dc4a421e3d0f25cfe147eaa32b9f9ebc92a3193fd24",
   "pins" : [
     {
       "identity" : "931f454f81e605d08440df93f341a841",
@@ -25,6 +25,15 @@
       "location" : "https://github.com/soffes/HotKey",
       "state" : {
         "revision" : "a3cf605d7a96f6ff50e04fcb6dea6e2613cfcbe4"
+      }
+    },
+    {
+      "identity" : "libkirino",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ci7lus/libkirino.git",
+      "state" : {
+        "revision" : "ed4bfb7d50556b2f2269f4bc90c1d944bac83de1",
+        "version" : "0.1.0"
       }
     },
     {
