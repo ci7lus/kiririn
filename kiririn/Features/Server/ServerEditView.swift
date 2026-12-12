@@ -54,12 +54,7 @@ struct ServerEditView: View {
                 Form {
                     if let displayedErrorDetail {
                         Section("前回の接続エラー") {
-                            ServerOperationFeedbackView(
-                                iconName: "xmark.circle.fill",
-                                color: .red,
-                                usesPrimaryText: false,
-                                content: displayedErrorDetail
-                            )
+                            ServerOperationFeedbackView(content: displayedErrorDetail)
                         }
                         .id(ScrollTarget.lastConnectionError)
                     }
@@ -161,18 +156,15 @@ struct ServerEditView: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if #available(iOS 26, macOS 26, *) {
-                        Button(role: .confirm) {
-                            save()
+                    Group {
+                        if #available(iOS 26, macOS 26, *) {
+                            Button(role: .confirm, action: save)
+                        } else {
+                            Button("保存", action: save)
                         }
-                        .disabled(name.isEmpty || (type.requiresBaseURL && baseURL.isEmpty))
-                    } else {
-                        Button("保存") {
-                            save()
-                        }
-                        .disabled(name.isEmpty || (type.requiresBaseURL && baseURL.isEmpty))
                     }
-
+                    .tint(.primaryFill)
+                    .disabled(name.isEmpty || (type.requiresBaseURL && baseURL.isEmpty))
                 }
             }
             .onAppear {
@@ -324,9 +316,6 @@ struct ServerEditView: View {
 }
 
 private struct ServerOperationFeedbackView: View {
-    let iconName: String
-    let color: Color
-    let usesPrimaryText: Bool
     let content: ServerOperationFeedbackContent
 
     private var detailLeadingPadding: CGFloat { 28 }
@@ -337,13 +326,12 @@ private struct ServerOperationFeedbackView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
-                Image(systemName: iconName)
-                    .foregroundStyle(color)
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.red)
                     .frame(width: 22, alignment: .center)
                 Text(content.title)
                     .font(.caption)
                     .fontWeight(.semibold)
-                    .foregroundStyle(usesPrimaryText ? Color.primary : color)
                     .multilineTextAlignment(.leading)
                     .textSelection(.enabled)
             }
@@ -351,7 +339,6 @@ private struct ServerOperationFeedbackView: View {
             if let message = content.message, !message.isEmpty {
                 Text(message)
                     .font(.caption)
-                    .foregroundStyle(usesPrimaryText ? Color.primary : color)
                     .multilineTextAlignment(.leading)
                     .textSelection(.enabled)
                     .padding(.leading, detailLeadingPadding)

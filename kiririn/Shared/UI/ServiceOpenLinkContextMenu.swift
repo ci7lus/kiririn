@@ -9,11 +9,7 @@ private struct ServiceOpenLinkContextMenuModifier: ViewModifier {
                 Button {
                     copyTextToClipboard(url.absoluteString)
                 } label: {
-                    Label {
-                        Text("リンクをコピー")
-                    } icon: {
-                        accentMenuIcon(systemName: "link")
-                    }
+                    Label("リンクをコピー", systemImage: "link")
                 }
             }
         }
