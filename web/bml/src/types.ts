@@ -1,8 +1,9 @@
 import { InputCancelReason, InputCharacterType } from "../../web-bml/client/bml_browser";
-import { ProgramInfoMessage } from "../../web-bml/server/ws_api";
+import { ProgramInfoMessage, ResponseMessage } from "../../web-bml/server/ws_api";
 
 // Swift -> JS (window.kiririnBML.onNativeMessage)
 export type NativeToWebMessage =
+    | { type: "broadcast"; message: ResponseMessage }
     | { type: "init"; programInfo: ProgramInfoMessage | null; postalCode: string | null }
     | { type: "sse"; event: string; data: unknown }
     | {
@@ -20,10 +21,8 @@ export type NativeToWebMessage =
     | { type: "audioOutput"; volume: number; muted: boolean }
     | { type: "inputResult"; requestId: number; value: string }
     | { type: "inputCancel"; requestId: number }
-    // dボタン押下。TR-B14 第三編 2.1.10.4のとおり、そのままコンテンツへ
-    // 渡すだけ。出す/消すはコンテンツの責務なので、ネイティブ側の意図は
-    // 乗せない。
     | { type: "dataButton" }
+    | { type: "hybridcastAvailability"; enabled: boolean }
     | { type: "reset" };
 
 // JS -> Swift (webkit.messageHandlers.bml.postMessage)
@@ -44,6 +43,8 @@ export type WebToNativeMessage =
           audioIndex: number | null;
       }
     | { type: "loaded"; width: number; height: number; profile: string }
+    | { type: "documentReady"; value: boolean }
+    | { type: "hybridcastBMLStartup"; value: boolean }
     | {
           type: "layoutRects";
           stageX: number;

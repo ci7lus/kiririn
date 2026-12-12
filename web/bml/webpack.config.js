@@ -29,6 +29,11 @@ module.exports = {
         ],
       },
       {
+        test: /web-bml[\\/]client[\\/]content\.ts$/,
+        enforce: "pre",
+        use: path.resolve(__dirname, "initial-bml-startup-loader.cjs"),
+      },
+      {
         test: /web-bml[\\/]client[\\/]resource\.ts$/,
         enforce: "pre",
         use: path.resolve(__dirname, "bml-module-unlock-loader.cjs"),
@@ -68,6 +73,13 @@ module.exports = {
         }
       });
     },
+    // Extend the ES2 binding used by BMLBrowser without patching web-bml.
+    new webpack.NormalModuleReplacementPlugin(/^\.\/es2_binding$/, (resource) => {
+      const interpreter = path.resolve(__dirname, "../web-bml/client/interpreter/es2_interpreter.ts");
+      if (resource.contextInfo.issuer === interpreter) {
+        resource.request = path.resolve(__dirname, "src/hybridcast-es2-binding.ts");
+      }
+    }),
     // The PMT section parser in @chinachu/aribts uses the global Buffer.
     new webpack.ProvidePlugin({ Buffer: ["buffer", "Buffer"] }),
   ],

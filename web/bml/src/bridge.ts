@@ -1,4 +1,6 @@
 import type { ResourceCacheRequest } from "./resource-store";
+import type { HybridcastAITMessage } from "./hybridcast-bridge";
+import type { BMLStartup } from "./hybridcast-bml-startup";
 import { WebToNativeMessage } from "./types";
 
 declare global {
@@ -8,6 +10,7 @@ declare global {
                 html5Host?: { postMessage(message: unknown): void };
                 html5Cache?: { postMessage(message: ResourceCacheRequest & { document: string }): Promise<unknown> };
                 bml?: { postMessage: (message: unknown) => void };
+                hybridcastAIT?: { postMessage: (message: HybridcastAITMessage) => Promise<unknown> };
             };
         };
         kiririnBML?: {
@@ -17,6 +20,8 @@ declare global {
         // BMLBrowser生成時に確定している必要がある値だけをここで受け取る。
         kiririnBMLConfig?: {
             internetAccess?: boolean;
+            greg?: readonly string[] | null;
+            startup?: BMLStartup | null;
         };
     }
 }
