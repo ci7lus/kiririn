@@ -649,8 +649,8 @@ private struct VideoThumbnailView: View {
     let url: URL
     @State private var image: PlatformImage?
     @State private var isLoading = false
-    private var isTSFile: Bool {
-        url.pathExtension.lowercased() == "ts"
+    private var isBroadcastStream: Bool {
+        ["ts", "mmts"].contains(url.pathExtension.lowercased())
     }
 
     var body: some View {
@@ -674,7 +674,7 @@ private struct VideoThumbnailView: View {
                 .foregroundStyle(.white.opacity(0.8))
         }
         .task(id: url) {
-            guard !isTSFile else { return }
+            guard !isBroadcastStream else { return }
             isLoading = true
             defer { isLoading = false }
             let loadedImage = await CaptureService.shared.generateVideoThumbnail(from: url)

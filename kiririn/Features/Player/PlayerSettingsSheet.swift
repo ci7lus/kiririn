@@ -2,6 +2,7 @@ import SwiftUI
 
 enum PlayerPlaybackOptionCatalog {
     static let rateOptions: [Float] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+    static let kirinoRateOptions = rateOptions.filter { (0.5...2).contains($0) }
 
     static func rateLabel(_ rate: Float) -> String {
         return "\(String(format: "%g", rate))x"

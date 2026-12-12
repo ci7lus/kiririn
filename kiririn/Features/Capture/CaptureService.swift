@@ -254,11 +254,13 @@ final class CaptureService: ObservableObject {
     }
 
     func saveRecording(
-        tempURL: URL, programName: String?, serviceName: String?, caption: String? = nil,
-        broadcastTime: Date? = nil
+        tempURL: URL, savedOriginalTLV: Bool = false, programName: String?, serviceName: String?,
+        caption: String? = nil, broadcastTime: Date? = nil
     ) async throws {
         let savedPath: String
-        let ext = tempURL.pathExtension.isEmpty ? "ts" : tempURL.pathExtension
+        let ext =
+            savedOriginalTLV
+            ? "mmts" : (tempURL.pathExtension.isEmpty ? "ts" : tempURL.pathExtension)
 
         if isExternalFolderSelected {
             do {

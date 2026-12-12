@@ -1,5 +1,7 @@
+import Accessibility
 import Foundation
 import ImageIO
+import KirinoPlayer
 import KppxKit
 import Logging
 import OrderedCollections
@@ -263,24 +265,413 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     var nextProgram: Program?
     var mode: PlayerMode = .expanded
     var player: VLCMediaPlayer?
+    private(set) var kirinoEngine: PlaybackSession? {
+        didSet {
+            guard oldValue !== kirinoEngine else { return }
+            kirinoInputIsFinite = false
+            resetCommercialBreakNotice()
+            kirinoCommercialSkipAvailable = false
+            kirinoCommercialSkipConfigurationTask = nil
+            commercialSkipOperation = nil
+            kirinoAudioSelectionAvailable = false
+            submittedKirinoAudioOutput = .direct
+        }
+    }
+    var hasActivePlaybackEngine: Bool {
+        player != nil || kirinoEngine != nil || (selectedKirinoForSession && currentPlayable != nil)
+    }
+    var canTogglePlayPause: Bool {
+        kirinoPlaybackState != .failed && !(kirinoDVR?.isTransitioning ?? false)
+    }
+    var isPlaybackSeekable: Bool {
+        (kirinoDVR?.canSeek ?? false)
+            || (kirinoIsPrepared ? kirinoCanSeek : player?.isSeekable == true)
+    }
+    var canSeekByTime: Bool {
+        if isDVRMode { return kirinoDVR?.canSeek == true }
+        if selectedKirinoForSession {
+            return kirinoIsPrepared && canTogglePlayPause
+                && kirinoPosition?.seekCapabilities.elapsed == .available
+        }
+        return player?.isSeekable == true
+    }
+    var canRewindPlayback: Bool { canSeekByTime || kirinoDVR?.canEnter == true }
+    enum CommercialSkipControl {
+        case skip, skipping, undo, undoing
+    }
+
+    var commercialSkipControl: CommercialSkipControl? {
+        guard supportsCommercialSkip else { return nil }
+        switch commercialSkipOperation {
+        case .skip: return .skipping
+        case .undo: return .undoing
+        case nil: return hasCommercialSkipUndo ? .undo : .skip
+        }
+    }
+
+    var isSkippingRecommendedCommercial: Bool {
+        supportsCommercialSkip
+            && commercialSkipOperation == .skip(recommendationRevision: commercialSkipSeekRevision)
+    }
+
+    var isUndoingCommercialSkipInNotice: Bool {
+        commercialSkipOperation == .undo(noticeRevision: commercialSkipSeekRevision)
+    }
+
+    private var supportsCommercialSkip: Bool {
+        isCommercialSkipEnabled && kirinoCommercialSkipAvailable && !usesBufferedPlayback
+    }
+    private var canRunCommercialSkipOperation: Bool {
+        supportsCommercialSkip && commercialSkipOperation == nil && canTogglePlayPause
+            && !isScrubbing
+    }
+    var canSkipCommercial: Bool {
+        guard canRunCommercialSkipOperation else { return false }
+        switch kirinoPlaybackState {
+        case .ready, .playing, .buffering, .paused:
+            return true
+        default:
+            return false
+        }
+    }
+    var canSkipRecommendedCommercial: Bool {
+        canSkipCommercial && commercialBreakNotice.canSkip(at: .now)
+            && dataBroadcastSession?.inputRequest == nil
+    }
+    var canUndoCommercialSkip: Bool {
+        hasCommercialSkipUndo
+            && (canSkipCommercial
+                || (canRunCommercialSkipOperation && kirinoPlaybackState == .ended))
+    }
+    var canUndoCommercialSkipFromNotice: Bool {
+        canUndoCommercialSkip && commercialBreakNotice.undoInNotice != nil
+            && dataBroadcastSession?.inputRequest == nil
+    }
+    var showsPlaybackRewindControl: Bool {
+        showsPlaybackTimeline
+            || (kirinoIsPrepared && kirinoDVRSettings?.isEnabled == true
+                && kirinoLiveSession != nil)
+    }
+    var isDVRMode: Bool { kirinoDVR?.isDVRMode == true }
+    var usesBufferedPlayback: Bool { kirinoDVR?.usesBufferedPlayback == true }
+    var showsReturnToLive: Bool { kirinoDVR?.showsReturnToLive == true }
+    var canPreservePlaybackDelay: Bool { canCatchUpToLive }
+    var canCatchUpToLive: Bool { kirinoDVR?.canCatchUp == true && canTogglePlayPause }
+    var canReturnToLive: Bool { showsReturnToLive && !(kirinoDVR?.isTransitioning ?? true) }
+    var isCatchingUpToLive: Bool { kirinoDVR?.mode == .catchingUp }
+    var playbackTimelineTime: Double { isDVRMode ? kirinoDVR?.time ?? 0 : playbackStatus.time }
+    var playbackTimelineDuration: Double {
+        isDVRMode ? kirinoDVR?.duration ?? 0 : currentPlayable?.length ?? 0
+    }
+    var playbackTimelineProgress: Double {
+        isDVRMode ? kirinoDVR?.progress ?? 0 : Double(playbackStatus.position)
+    }
+    var dvrErrorAlert: PlayerDVRErrorPresentation.Alert? { kirinoDVR?.errorAlert }
+    var operationErrorMessage: String? {
+        let messages = [recordingErrorMessage, dvrErrorAlert?.message].compactMap { $0 }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n")
+    }
+    var operationErrorTitle: String { dvrErrorAlert == nil ? "録画エラー" : "DVRエラー" }
+    func clearOperationError() {
+        recordingErrorMessage = nil
+        kirinoDVR?.errorAlert = nil
+    }
+    private var kirinoDVR: PlayerDVRController?
+    var showsPlaybackTimeline: Bool {
+        isDVRMode || isPlaybackSeekable
+            || (kirinoPosition?.state == .preparing && currentPlayable?.isSeekable == true)
+    }
+    var supportsPlayerVolume: Bool { true }
+    var supportsVLCPlaybackOptions: Bool { !selectedKirinoForSession }
+    var supportsRecording: Bool {
+        !selectedKirinoForSession || kirinoRecordingAvailable || nativeRecordingTask != nil
+    }
+    var canToggleRecording: Bool {
+        guard supportsRecording, !isRecordingTransitioning else { return false }
+        if isRecording { return true }
+        return isPlaying
+            && (!selectedKirinoForSession
+                || (kirinoDVR?.canRecord == true && kirinoDVR?.isTransitioning == false))
+    }
+    var showsDVRReceptionRecovery: Bool {
+        guard let availability = kirinoDVR?.status?.recordingAvailability else { return false }
+        if case .requiresRecovery = availability { return true }
+        return false
+    }
+    var canRestartDVRReception: Bool {
+        nativeRecordingTask == nil && !isRecordingTransitioning
+            && kirinoDVR?.canRestartReception == true
+    }
+    var requiresDVRInputReload: Bool {
+        kirinoDVR?.status?.recordingAvailability == .blocked(.inputRecreationRequired)
+    }
+    var recordingActionHelp: String {
+        if isRecording { return "録画を停止" }
+        if let status = kirinoDVR?.status,
+            let message = PlayerDVRErrorPresentation.message(for: status)
+        {
+            return message
+        }
+        return "録画を開始"
+    }
+    func requestDVRReceptionRestart() {
+        guard canRestartDVRReception else { return }
+        recordingErrorMessage = nil
+        kirinoDVR?.requestReceptionRestart()
+    }
+    func restartDVRReception() {
+        guard canRestartDVRReception else { return }
+        clearOperationError()
+        kirinoDVR?.restartReception()
+    }
+    var recordingErrorMessage: String?
+    private var kirinoLiveSession: KirinoLiveSession?
+    private var kirinoDVRSettings: PlayerDVRSettings?
+    private var kirinoRecordingAvailable = false
+    private var isRecordingTransitioning = false
+    private var nativeRecordingStartTask: Task<TSWriteJob?, Never>?
+    private var nativeRecordingTask: Task<Void, Never>?
+    private var nativeRecordingFinishTask: Task<Void, Never>?
+    private var nativeRecordingID: UUID?
+    private var kirinoEventTask: Task<Void, Never>?
+    private var kirinoInformationTask: Task<Void, Never>?
+    private var kirinoCommandTask: Task<Void, Never>?
+    private var selectedKirinoForSession = false
+    private var kirinoPlaybackState: PlaybackState?
+    private var kirinoIsPrepared = false
+    private var kirinoInputIsFinite = false
+    private var kirinoPosition: PlaybackPositionSnapshot?
+    private var kirinoCanSeek: Bool {
+        kirinoPosition?.seekCapabilities.byteFraction == .available
+    }
+    private var kirinoCanRestorePosition: Bool {
+        canTogglePlayPause && kirinoPosition?.seekCapabilities.byteFraction == .available
+    }
+    private struct KirinoProgramContent {
+        let present: PlayableProgramOverride
+        let following: Program?
+    }
+    private var kirinoProgramPresentation = PlayerProgramPresentation<KirinoProgramContent>()
+    private var kirinoProgramService: KirinoSIMapper.Service?
+    private var kirinoFollowingProgram: Program?
+    private var hasKirinoFollowingInformation = false
+    private(set) var kirinoTrackInformation: TrackInformationValue?
+    private(set) var kirinoInputFormat: InputFormatInformation?
+    private(set) var kirinoInformationScope: InformationScope?
+    private var kirinoTracks: [TrackContent] { kirinoTrackInformation?.tracks ?? [] }
+    private var kirinoLastCaption: CaptionContentSnapshot?
+    private var kirinoServiceID: PlaybackServiceID?
+    private var kirinoAACProgram: DualMonoSelection = .main
+    private var preferredKirinoAudioOutput: PlayerKirinoAudioOutput = .direct
+    private var submittedKirinoAudioOutput: PlayerKirinoAudioOutput = .direct
+    private var kirinoAudioSelectionAvailable = false
+    private var isCommercialSkipEnabled = PlayerCommercialSkipSettings.isEnabled()
+    private var kirinoCommercialSkipAvailable = false
+    @ObservationIgnored
+    private var kirinoCommercialSkipConfigurationTask: Task<Void, Error>?
+    private enum CommercialSkipOperation: Equatable {
+        case skip(recommendationRevision: UInt64?)
+        case undo(noticeRevision: UInt64?)
+    }
+    private var commercialSkipOperation: CommercialSkipOperation?
+    private var commercialSkipSeekRevision: UInt64 = 0
+    private(set) var commercialBreakNotice = PlayerCommercialBreakNotice()
+    private var commercialBreakRecommendationExpiryTask: Task<Void, Never>?
+    private var commercialSkipUndoExpiryTask: Task<Void, Never>?
+    private var commercialBreakContextID = UUID()
+    struct SeekFeedbackRequest {
+        let id = UUID()
+        let text: String
+        let duration: TimeInterval
+    }
+    private(set) var seekFeedbackRequest: SeekFeedbackRequest?
+
+    private var hasCommercialSkipUndo: Bool {
+        commercialBreakNotice.canUndo(at: .now)
+    }
+
+    func dismissCommercialBreakRecommendation() {
+        commercialBreakContextID = UUID()
+        commercialBreakRecommendationExpiryTask?.cancel()
+        commercialBreakRecommendationExpiryTask = nil
+        guard commercialBreakNotice.recommendation != nil else { return }
+        commercialBreakNotice.dismissRecommendation()
+    }
+
+    private func resetCommercialBreakNotice() {
+        dismissCommercialBreakRecommendation()
+        dismissCommercialSkipUndo()
+    }
+
+    private func dismissCommercialSkipUndo() {
+        commercialSkipUndoExpiryTask?.cancel()
+        commercialSkipUndoExpiryTask = nil
+        commercialBreakNotice.dismissUndo()
+    }
+
+    private func showCommercialBreakRecommendation(at now: ContinuousClock.Instant) {
+        let countdown = commercialBreakNotice.recommendSkip(at: now)
+        commercialBreakRecommendationExpiryTask?.cancel()
+        commercialBreakRecommendationExpiryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(until: countdown.deadline, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.commercialBreakNotice.dismissRecommendation()
+            self?.commercialBreakRecommendationExpiryTask = nil
+        }
+    }
+
+    private func offerCommercialSkipUndo(
+        _ presentation: PlayerCommercialBreakNotice.UndoPresentation
+    ) {
+        let countdown = commercialBreakNotice.offerUndo(
+            presentation, at: .now, extended: keepsControlsVisible)
+        AccessibilityNotification.Announcement("CMスキップを取り消せます").post()
+        commercialSkipUndoExpiryTask?.cancel()
+        commercialSkipUndoExpiryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(until: countdown.deadline, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.commercialBreakNotice.dismissUndo()
+            self?.commercialSkipUndoExpiryTask = nil
+        }
+    }
+
+    private func applyCommercialSkipEvent(
+        _ event: CommercialSkipEvent, engine: PlaybackSession
+    ) async {
+        switch event {
+        case .breakSuspected(let suspected):
+            let receivedAt = ContinuousClock.now
+            let contextID = commercialBreakContextID
+            await kirinoCommandTask?.value
+            let position = await engine.position()
+            guard !Task.isCancelled, kirinoEngine === engine,
+                commercialBreakContextID == contextID,
+                supportsCommercialSkip, canTogglePlayPause, !isScrubbing,
+                commercialSkipOperation == nil,
+                isPlaying, requestedPlayingState != false, playbackRate == 1,
+                position.state == .playing,
+                position.sourceID == kirinoInformationScope?.sourceID,
+                position.generation == kirinoInformationScope?.generation,
+                position.epoch == kirinoInformationScope?.epoch,
+                position.mediaTime.valid, suspected.decision.valid
+            else { return }
+            let age =
+                Self.kirinoSeconds(position.mediaTime) - Self.kirinoSeconds(suspected.decision)
+            guard age >= 0, age < 8,
+                ContinuousClock.now < receivedAt.advanced(by: PlayerCommercialBreakNotice.duration)
+            else { return }
+            showCommercialBreakRecommendation(at: receivedAt)
+        case .started:
+            dismissCommercialBreakRecommendation()
+        case .finished:
+            break
+        }
+    }
+
+    @discardableResult
+    private func enqueueKirinoCommand(
+        operation: String,
+        resetsInformation: Bool = false,
+        allowsDuringDVRTransition: Bool = false,
+        _ command: @escaping @Sendable (PlaybackSession) async throws -> Void,
+        onSuccess: (@MainActor @Sendable () -> Void)? = nil
+    ) -> Task<Void, Never>? {
+        guard let engine = kirinoEngine else { return nil }
+        if resetsInformation { dismissCommercialBreakRecommendation() }
+        let previous = kirinoCommandTask
+        let task = Task { @MainActor [weak self, weak engine] in
+            await previous?.value
+            guard !Task.isCancelled, let self, let engine,
+                self.kirinoEngine === engine, self.kirinoPlaybackState != .failed,
+                allowsDuringDVRTransition || self.kirinoDVR?.isTransitioning != true
+            else { return }
+            let expectedPlayableID = self.currentPlayable?.id
+            if resetsInformation {
+                let informationTask = self.kirinoInformationTask
+                informationTask?.cancel()
+                self.kirinoInformationTask = nil
+                await informationTask?.value
+                guard !Task.isCancelled, self.kirinoEngine === engine else { return }
+            }
+            defer {
+                if resetsInformation, !Task.isCancelled, self.kirinoEngine === engine,
+                    let expectedPlayableID, self.currentPlayable?.id == expectedPlayableID
+                {
+                    self.startKirinoInformationMonitoring(
+                        engine: engine, expectedPlayableID: expectedPlayableID)
+                }
+            }
+            do {
+                try await command(engine)
+                guard !Task.isCancelled, self.kirinoEngine === engine else { return }
+                onSuccess?()
+            } catch {
+                let state = await engine.state
+                guard !Task.isCancelled, self.kirinoEngine === engine else { return }
+                if state == .failed {
+                    self.applyKirinoState(state)
+                }
+                self.recordKirinoError(
+                    String(describing: error), operation: operation, engine: engine)
+            }
+        }
+        kirinoCommandTask = task
+        return task
+    }
     var isPlaying = false
     var isPlaybackLoading = false
+    private var isKirinoBuffering = false
     var isPlaybackSeeking = false
     var showControls = true
-    var playbackRate: Float = 1.0
+    var keepsControlsVisible = false
+    private(set) var playbackRate: Float = 1.0
+    var playbackRateOptions: [Float] {
+        if selectedKirinoForSession {
+            guard kirinoIsPrepared, kirinoInputIsFinite, kirinoPlaybackState != .failed else {
+                return []
+            }
+            return PlayerPlaybackOptionCatalog.kirinoRateOptions
+        }
+        return player?.isSeekable == true ? PlayerPlaybackOptionCatalog.rateOptions : []
+    }
     var volume: Float = 100
     var isMuted = false
     var isSubtitleEnabled = true
     var isPipEnabled = false
     var isPipAvailable = false
+    struct PipRequest {
+        let id = UUID()
+        let enabled: Bool
+    }
+    private(set) var pipRequest: PipRequest?
     var availableAudioTracks: [PlayerAudioTrack] = []
     var selectedAudioTrack: PlayerAudioTrack?
     var selectedAudioTrackSelection: PlayerAudioTrackSelection? {
         guard let selectedAudioTrack else { return nil }
+        if selectedKirinoForSession {
+            return .current(
+                track: selectedAudioTrack,
+                dualMonoRole: kirinoAACProgram == .sub ? .sub : .main)
+        }
         return .current(
             track: selectedAudioTrack,
             stereoMode: selectedAudioStereoMode
         )
+    }
+    private var selectedKirinoAudioMetadata: TrackAudioMetadata? {
+        guard kirinoEngine != nil, let selectedAudioTrackID else { return nil }
+        return kirinoTracks.first {
+            $0.kind == .audio && String($0.id.value) == selectedAudioTrackID
+        }?.audio
+    }
+    var kirinoAudioOutputOptions: [PlayerKirinoAudioOutput] {
+        PlayerKirinoAudioOutput.options(for: selectedKirinoAudioMetadata)
+    }
+    var selectedKirinoAudioOutput: PlayerKirinoAudioOutput {
+        submittedKirinoAudioOutput.resolved(for: selectedKirinoAudioMetadata)
+    }
+    var canChangeKirinoAudioOutput: Bool {
+        kirinoAudioSelectionAvailable && canTogglePlayPause && commercialSkipOperation == nil
     }
     var availableVideoTracks: [PlayerVideoTrack] = []
     var selectedVideoTrack: PlayerVideoTrack?
@@ -292,22 +683,17 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     var plugins: [PluginDefinition] = []
     var dataBroadcastSession: DataBroadcastSession?
     var bmlAvailable: Bool {
-        guard let session = dataBroadcastSession else { return false }
-        switch session.status {
-        case .unsupported, .failed:
-            return false
-        default:
-            return true
-        }
+        dataBroadcastSession?.canPressDataButton ?? false
     }
-    /// Whether the BML content is currently presenting itself - purely
-    /// web-bml's `invisible` state once a document has been presented. There
-    /// is deliberately no receiver-side "not until the user presses d" gate;
-    /// see DataBroadcastSession.isContentVisible for why one breaks the
-    /// d button.
     var bmlContentVisible: Bool {
         guard let session = dataBroadcastSession else { return false }
-        return session.status == .active && session.isContentVisible
+        if session.isHybridcastActive { return true }
+        switch session.status {
+        case .connecting, .active:
+            return session.isContentVisible
+        case .idle, .unsupported, .failed:
+            return false
+        }
     }
     /// 実機の画面下に出る「データ取得中...」「通信中...」相当の表示(不要ならnil)。
     /// 設定でのオン/オフは表示側で見る。
@@ -327,7 +713,11 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         playableID: nil, isPlaying: false, time: 0, position: 0)
     var pluginReloadToken = 0
     var perPluginReloadTokens: [String: Int] = [:]
+    private(set) var playbackErrorContext: PlayerPlaybackErrorDetails?
     var playbackErrorMessage: String?
+    var playbackErrorDisplayMessage: String? {
+        playbackErrorMessage.flatMap(PlayerPlaybackErrorMessages.message(for:))
+    }
     var isScrubbing = false {
         didSet {
             if !isScrubbing && showControls {
@@ -449,7 +839,8 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     var isActive: Bool { currentPlayable != nil }
 
     var showsPlaybackLoadingIndicator: Bool {
-        player == nil || isPlaybackLoading || isPlaybackSeeking
+        !hasActivePlaybackEngine || isPlaybackLoading || isPlaybackSeeking || isKirinoBuffering
+            || (kirinoIsPrepared && kirinoPlaybackState == .preparing)
     }
 
     private var pendingCapturePath: URL?
@@ -467,13 +858,19 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         guard !AppEnvironment.isTesting else { return }
         let previousPlayableID = currentPlayable?.id
         cleanup(releasePlayer: true)
+        recordingErrorMessage = nil
         let previousPlayerTeardownTask = playerTeardownTask
         let previousSecurityScopeTask = securityScopeTask
         clearPlaybackError()
         isPlaybackLoading = true
         var playableForPlayback = playable
         playableForPlayback.normalizeIdentity()
-        playableForPlayback.programAvailability = nil
+        selectedKirinoForSession = PlayerPlaybackEngine.selected == .kirino
+        hasKirinoFollowingInformation = selectedKirinoForSession
+        playableForPlayback.programAvailability = selectedKirinoForSession ? .unavailable : nil
+        if selectedKirinoForSession {
+            playableForPlayback.overriddenProgram = nil
+        }
         if let previousPlayableID, previousPlayableID != playableForPlayback.id {
             resetPlaybackRateToDefault()
         }
@@ -516,6 +913,10 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         playbackStatus.playableID = playableForPlayback.id
         playbackStatus.rate = playbackRate
         clearPlaybackPositionBuffers()
+        kirinoEventTask?.cancel()
+        kirinoEventTask = nil
+        kirinoInformationTask?.cancel()
+        kirinoInformationTask = nil
         didApplyInitialPlaybackRestore = false
         didStartPlayback = false
         didObservePlayingForRestore = false
@@ -525,7 +926,6 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         restoreAfterPlayingTaskID = nil
         mode = .expanded
 
-        let headerProvider = playableForPlayback.serverId.flatMap { manager?.providers[$0] }
         let playbackStartID = UUID()
         self.playbackStartID = playbackStartID
         playbackStartTask = Task {
@@ -539,49 +939,12 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                 guard !Task.isCancelled else { return }
             }
 
-            guard let currentSelf = self,
-                currentSelf.currentPlayable?.id == expectedPlayableID,
-                currentSelf.playbackStartID == playbackStartID
-            else {
-                return
-            }
-            if currentSelf.player == nil {
-                currentSelf.player = currentSelf.makePlayer()
-            }
-
-            // Fetch fresh auth headers before starting playback.
-            // Not gated by isCacheReady; token refresh can happen anytime.
-            if let provider = headerProvider {
-                do {
-                    let freshHeaders = try await provider.fetchHeaders()
-                    guard !Task.isCancelled else { return }
-                    if let self,
-                        self.playbackStartID == playbackStartID,
-                        self.currentPlayable?.id == expectedPlayableID
-                    {
-                        self.currentPlayable?.headers = freshHeaders
-                    }
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    self?.logger.warning(
-                        "pre-play header refresh failed, proceeding with existing headers: \(error)"
-                    )
-                }
-            }
-
-            guard !Task.isCancelled,
-                let self,
-                self.currentPlayable?.id == expectedPlayableID,
-                self.playbackStartID == playbackStartID,
-                let activePlayable = self.currentPlayable,
-                let player = self.player
-            else {
-                if let self, self.playbackStartID == playbackStartID {
-                    self.isPlaying = false
-                    self.isPlaybackLoading = false
-                    self.playbackStartID = nil
-                    self.playbackStartTask = nil
-                }
+            guard let self, let playable = currentPlayable,
+                playable.id == expectedPlayableID, self.playbackStartID == playbackStartID
+            else { return }
+            if selectedKirinoForSession {
+                await startKirinoPlayback(
+                    playable, expectedPlayableID: expectedPlayableID, startID: playbackStartID)
                 return
             }
             defer {
@@ -590,6 +953,12 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                     self.playbackStartTask = nil
                 }
             }
+            if player == nil { player = makePlayer() }
+            guard await refreshVLCPlaybackHeaders(for: playable), !Task.isCancelled,
+                self.playbackStartID == playbackStartID,
+                let activePlayable = currentPlayable, activePlayable.id == expectedPlayableID,
+                let player
+            else { return }
             #if os(macOS)
                 // SwiftUI binds the drawable after the player becomes visible.
                 if player.drawable == nil {
@@ -678,6 +1047,473 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         }
     }
 
+    private func startKirinoPlayback(
+        _ playable: Playable, expectedPlayableID: String, startID: UUID
+    ) async {
+        defer {
+            if playbackStartID == startID {
+                playbackStartID = nil
+                playbackStartTask = nil
+            }
+        }
+        guard currentPlayable?.id == expectedPlayableID, playbackStartID == startID else { return }
+        player?.stop()
+        if let player { Self.releasePlaybackAudioSession(owner: player) }
+        player?.delegate = nil
+        player?.media?.delegate = nil
+        player = nil
+        let engine = await PlaybackSession(
+            connectionTimeout: .seconds(30), deinterlace: PlayerDeinterlaceSettings.output().mode)
+        guard !Task.isCancelled, currentPlayable?.id == expectedPlayableID,
+            playbackStartID == startID
+        else { return }
+        kirinoEngine = engine
+        do {
+            await engine.setBroadcastRequest(.playbackDefault)
+            try await engine.setMinimumVideoHeight(720)
+            await engine.setSDRDisplayMapping(.fixedCurve)
+            try await engine.setCaptionResolution(.display)
+            try await enqueueCommercialSkipConfiguration(for: engine).value
+            let source: PlaybackSource
+            if playable.streamURL.isFileURL {
+                source = .file(playable.streamURL)
+            } else {
+                let headerManager = manager
+                let serverId = playable.serverId
+                let streamURL = playable.streamURL
+                let initialHeaders = playable.headers
+                let headers = PlaybackHTTPHeaders { [weak headerManager] in
+                    guard let serverId else { return initialHeaders }
+                    guard let headerManager else {
+                        throw ServerManagerError.recordingServerUnavailable
+                    }
+                    return try await headerManager.playbackHeaders(
+                        serverID: serverId, streamURL: streamURL)
+                }
+                let kind: HTTPRequest.Kind
+                if case .liveService = playable.source { kind = .live } else { kind = .recording }
+                source = .http(
+                    HTTPRequest(url: streamURL, kind: kind) {
+                        try await headers.latest()
+                    })
+            }
+            var catalog: PlaybackCatalog
+            if case .http(let request) = source, request.kind == .live {
+                catalog = try await prepareKirinoLive(source, engine: engine)
+            } else if case .recordedFile = playable.source, case .http = source {
+                let configuration = try PlayerDVRSettings().recordingConfiguration
+                catalog = try await engine.prepare(
+                    PlaybackSourceContext(source), buffering: configuration.buffers,
+                    resourceLimits: configuration.resourceLimits)
+            } else {
+                catalog = try await engine.prepare(PlaybackSourceContext(source))
+            }
+            if case .directURL = playable.source, case .http(let request) = source,
+                catalog.byteLength == nil, !catalog.seekable
+            {
+                catalog = try await prepareKirinoLive(
+                    .http(
+                        HTTPRequest(
+                            url: request.url, kind: .live, headers: request.headers)),
+                    engine: engine)
+            }
+            let recordingAvailable = kirinoLiveSession != nil
+            guard !Task.isCancelled, kirinoEngine === engine,
+                currentPlayable?.id == expectedPlayableID
+            else {
+                await Self.stopKirinoPlaybackEngine(engine)
+                return
+            }
+            kirinoRecordingAvailable = recordingAvailable
+            kirinoInputIsFinite = catalog.finite
+            kirinoIsPrepared = true
+            if !playbackRateOptions.contains(playbackRate) { resetPlaybackRateToDefault() }
+            updateKirinoServiceID(catalog.serviceID)
+            applyKirinoCapabilities(catalog.capabilities)
+            let defaultAudioTrackID = await engine.audioSelectionSnapshot.appliedTrack
+            let defaultAudio = catalog.tracks.first { $0.id == defaultAudioTrackID }?.audio
+            let output = preferredKirinoAudioOutput.resolved(for: defaultAudio)
+            try Task.checkCancellation()
+            try await engine.selectAudio(.automatic, dualMono: .main, output: output.mode)
+            storeSubmittedKirinoAudioOutput(output, engine: engine)
+            let fonts = CaptionFontSettings(families: Self.captionFontFamilies)
+            try await engine.setCaptionSettings(
+                CaptionSettings(visible: isSubtitleEnabled, fonts: fonts), for: .caption)
+            try await engine.setCaptionSettings(CaptionSettings(fonts: fonts), for: .superimpose)
+            if playbackRate != 1 {
+                try await engine.setRate(Double(playbackRate))
+            }
+            try await engine.setVolume(volume / 100)
+            await engine.setMuted(isMuted)
+            guard !Task.isCancelled, kirinoEngine === engine,
+                currentPlayable?.id == expectedPlayableID
+            else { return }
+            try PlaybackAudioSessionCoordinator.shared.activate(owner: engine)
+            try await engine.play()
+            guard !Task.isCancelled, kirinoEngine === engine,
+                currentPlayable?.id == expectedPlayableID
+            else { return }
+            isPlaying = true
+            isPlaybackLoading = false
+            playbackStatus = .init(
+                playerID: id, playableID: expectedPlayableID, isPlaying: true, time: 0, position: 0,
+                rate: playbackRate)
+            startControlsAutoHide()
+            dataBroadcastSession?.startKirino(engine)
+            startKirinoInformationMonitoring(engine: engine, expectedPlayableID: expectedPlayableID)
+            startKirinoDVR(engine: engine, expectedPlayableID: expectedPlayableID)
+            kirinoEventTask?.cancel()
+            kirinoEventTask = Task { @MainActor [weak self, weak engine] in
+                guard let engine else { return }
+                for await event in await engine.events() {
+                    guard !Task.isCancelled, let self, self.kirinoEngine === engine,
+                        self.currentPlayable?.id == expectedPlayableID
+                    else { break }
+                    switch event {
+                    case .state(let state):
+                        self.applyKirinoState(state)
+                    case .catalog(let catalog):
+                        self.updateKirinoServiceID(catalog.serviceID)
+                    case .capabilities(let capabilities):
+                        self.kirinoCommercialSkipAvailable =
+                            capabilities.commercialSkip == .available
+                        if !self.supportsCommercialSkip { self.resetCommercialBreakNotice() }
+                    case .commercialSkip(let event):
+                        await self.applyCommercialSkipEvent(event, engine: engine)
+                    case .audioSelection:
+                        break
+                    case .videoSelection:
+                        break
+                    case .diagnostic(let diagnostic):
+                        self.logger.warning(
+                            "Kirino diagnostic: \(diagnostic.code) \(PlayerPlaybackErrorDetails.describe(diagnostic.cause))"
+                        )
+                    case .failure(let report):
+                        if self.kirinoPlaybackState == .failed,
+                            self.playbackErrorContext?.failure == nil
+                        {
+                            self.playbackErrorContext?.diagnostic = report.diagnostic
+                            self.playbackErrorContext?.failure = report
+                        }
+                        self.logger.error("\(PlayerPlaybackErrorDetails.failureLogMessage(report))")
+                    }
+                }
+            }
+
+        } catch {
+            guard kirinoEngine === engine else { return }
+            recordKirinoError(
+                String(describing: error), operation: "再生開始", engine: engine,
+                captureObservation: false)
+            let errorID = playbackErrorContext?.id
+            let observation = await engine.observation()
+            let report = await engine.failureReport
+            guard kirinoEngine === engine, playbackStartID == startID else { return }
+            if playbackErrorContext?.id == errorID {
+                playbackErrorContext?.observation = observation
+                if let report {
+                    playbackErrorContext?.diagnostic = report.diagnostic
+                    playbackErrorContext?.failure = report
+                }
+            }
+            kirinoEngine = nil
+            kirinoIsPrepared = false
+            isKirinoBuffering = false
+            kirinoPosition = nil
+            isPlaying = false
+            isPlaybackLoading = false
+            kirinoPlaybackState = .failed
+            playbackErrorMessage = String(describing: error)
+            logger.error("Kirino playback start failed: \(error)")
+            let liveToRelease = kirinoLiveSession
+            kirinoLiveSession = nil
+            kirinoRecordingAvailable = false
+            playerTeardownTask = Task {
+                await liveToRelease?.close()
+                await Self.stopKirinoPlaybackEngine(engine)
+            }
+        }
+    }
+
+    private func prepareKirinoLive(_ source: PlaybackSource, engine: PlaybackSession) async throws
+        -> PlaybackCatalog
+    {
+        guard case .http(let request) = source else { throw PlaybackFailure.unsupported }
+        let settings = try PlayerDVRSettings()
+        let live = try KirinoLiveSession(request: request, settings: settings)
+        kirinoLiveSession = live
+        kirinoDVRSettings = settings
+        do {
+            return try await live.prepare(engine: engine)
+        } catch {
+            if kirinoLiveSession === live { kirinoLiveSession = nil }
+            await live.close()
+            throw error
+        }
+    }
+
+    private func startKirinoDVR(engine: PlaybackSession, expectedPlayableID: String) {
+        guard let live = kirinoLiveSession, let settings = kirinoDVRSettings
+        else { return }
+        let controller = PlayerDVRController(
+            engine: engine, session: live.dvr, settings: settings,
+            beforeTransition: { [weak self, weak engine] in
+                guard let self, let engine, self.kirinoEngine === engine else { return }
+                self.dataBroadcastSession?.setDVRPlayback(true, access: engine)
+                self.invalidateCommercialSkipUndoForSeek()
+                let pending = self.kirinoCommandTask
+                pending?.cancel()
+                self.kirinoCommandTask = nil
+                await pending?.value
+                let information = self.kirinoInformationTask
+                information?.cancel()
+                self.kirinoInformationTask = nil
+                await information?.value
+            },
+            afterTransition: { [weak self, weak engine] resetsInformation in
+                guard let self, let engine, self.kirinoEngine === engine,
+                    self.currentPlayable?.id == expectedPlayableID
+                else { return }
+                if resetsInformation {
+                    self.requestedPlayingState = nil
+                    // 遷移開始時にキャンセルされた音量・ミュート操作も最新値で復元する。
+                    self.applyKirinoAudioOutput()
+                    self.startKirinoInformationMonitoring(
+                        engine: engine, expectedPlayableID: expectedPlayableID)
+                }
+                if self.kirinoDVR?.mode == .delayedLive {
+                    self.resetPlaybackRateToDefault()
+                }
+                if !self.usesBufferedPlayback {
+                    self.dataBroadcastSession?.setDVRPlayback(false, access: engine)
+                }
+            })
+        kirinoDVR = controller
+        controller.start()
+    }
+
+    func returnToLive(mode: DVRReturnMode) { kirinoDVR?.returnToLive(mode: mode) }
+
+    func canSeekCaption(_ item: CaptionHistoryItem) -> Bool {
+        if let kirinoDVR { return kirinoDVR.canSeekCaption(item.id) }
+        return item.broadcastTime == nil && isPlaybackSeekable
+    }
+
+    func seekCaption(_ item: CaptionHistoryItem) {
+        if let kirinoDVR {
+            kirinoDVR.seekCaption(item.id)
+        } else if canSeekCaption(item) {
+            seek(to: item.position)
+        }
+    }
+
+    private func startKirinoInformationMonitoring(
+        engine: PlaybackSession, expectedPlayableID: String
+    ) {
+        kirinoInformationTask?.cancel()
+        dismissCommercialBreakRecommendation()
+        kirinoInformationScope = nil
+        kirinoLastCaption = nil
+        kirinoInformationTask = Task { @MainActor [weak self, weak engine] in
+            guard let engine else { return }
+            do {
+                let observation = try await engine.observeInformation([
+                    .input, .tracks, .services, .presentedProgram, .captionContent, .progress,
+                ])
+                do {
+                    for try await delivery in observation {
+                        guard !Task.isCancelled, let self, self.kirinoEngine === engine,
+                            self.currentPlayable?.id == expectedPlayableID
+                        else { break }
+                        self.applyKirinoInformation(
+                            delivery, expectedPlayableID: expectedPlayableID)
+                    }
+                } catch {
+                    if !Task.isCancelled { self?.logger.warning("Kirino information: \(error)") }
+                }
+                await observation.cancel()
+            } catch {
+                if !Task.isCancelled {
+                    self?.logger.warning("Kirino information observation: \(error)")
+                }
+            }
+        }
+    }
+
+    private func applyKirinoInformation(
+        _ delivery: InformationDelivery, expectedPlayableID: String
+    ) {
+        let scope = delivery.scope
+        guard scope.sourceID == kirinoServiceID?.sourceID,
+            currentPlayable?.id == expectedPlayableID
+        else { return }
+        if let current = kirinoInformationScope {
+            guard scope.generation >= current.generation,
+                scope.generation > current.generation || scope.epoch >= current.epoch,
+                scope.generation > current.generation || scope.epoch > current.epoch
+                    || scope.acquisitionEpoch >= current.acquisitionEpoch
+            else { return }
+        }
+        if kirinoInformationScope?.sourceID != scope.sourceID
+            || kirinoInformationScope?.generation != scope.generation
+            || kirinoInformationScope?.epoch != scope.epoch
+        {
+            dismissCommercialBreakRecommendation()
+            kirinoLastCaption = nil
+            caption = ""
+            kirinoProgramPresentation.resetPresented()
+        }
+        if kirinoInformationScope != scope { kirinoInformationScope = scope }
+        for value in delivery.values {
+            if case .progress(let position) = value {
+                guard position.generation == scope.generation, position.epoch == scope.epoch else {
+                    continue
+                }
+                applyKirinoPosition(position)
+            }
+        }
+        guard var playable = currentPlayable, playable.id == expectedPlayableID else { return }
+        for value in delivery.values {
+            switch value {
+            case .input(let input):
+                if kirinoInputFormat != input.format { kirinoInputFormat = input.format }
+                if let duration = input.recordingTime?.duration, duration.valid {
+                    playable.length = Self.kirinoSeconds(duration)
+                }
+            case .tracks(let tracks):
+                updateKirinoTracks(tracks)
+                applyKirinoAudioSelection(tracks.audioSelection)
+                applyKirinoVideoSelection(tracks.videoSelection)
+            case .services(let services):
+                applyKirinoServiceInformation(services, playable: &playable)
+            case .presentedProgram(let program):
+                applyKirinoPresentFollowing(program, expectedPlayableID: expectedPlayableID)
+            case .captionContent(let value):
+                applyKirinoCaption(value)
+            case .caption, .progress, .acquisitionDetails:
+                break
+            }
+        }
+        publishKirinoProgram(on: playable)
+    }
+
+    private func applyKirinoCaption(_ value: CaptionContentSnapshot) {
+        let previous = kirinoLastCaption
+        let plane = value.caption
+        guard plane.state == .available,
+            let provenance = value.provenance,
+            provenance.sourceID == kirinoInformationScope?.sourceID,
+            value.frozen
+                || (provenance.generation == kirinoInformationScope?.generation
+                    && provenance.epoch == kirinoInformationScope?.epoch),
+            let text = plane.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            caption = ""
+            return
+        }
+        caption = text
+        guard !value.frozen else { return }
+        let sameCue =
+            previous.map {
+                $0.provenance?.observation == provenance.observation
+                    && $0.caption.documentSerial == plane.documentSerial
+                    && $0.caption.nativeEpoch == plane.nativeEpoch
+                    && $0.caption.start == plane.start
+                    && $0.caption.component == plane.component
+                    && $0.caption.languageTag == plane.languageTag
+                    && $0.caption.language == plane.language
+            } ?? false
+        if sameCue, previous?.caption.text == plane.text { return }
+        let original = sameCue ? captionHistory.popLast() : nil
+        kirinoLastCaption = value
+        captionHistory.append(
+            CaptionHistoryItem(
+                text: text, time: original?.time ?? playbackStatus.time,
+                position: original?.position ?? playbackStatus.bytePosition,
+                broadcastTime: original?.broadcastTime ?? (kirinoLiveSession != nil ? Date() : nil))
+        )
+        if captionHistory.count > 100 { captionHistory.removeFirst(captionHistory.count - 100) }
+        if let latest = captionHistory.last {
+            kirinoDVR?.rememberCaption(
+                latest.id, retaining: Set(captionHistory.map(\.id)),
+                scope: PlayerDVRPresentationScope(
+                    sourceID: provenance.sourceID, generation: provenance.generation,
+                    epoch: provenance.epoch))
+        }
+    }
+
+    private func applyKirinoPosition(_ position: PlaybackPositionSnapshot) {
+        guard position.sourceID == kirinoServiceID?.sourceID else { return }
+        kirinoPosition = position
+        let preservesTimeline = position.state == .preparing
+        if !preservesTimeline {
+            currentPlayable?.isSeekable = kirinoCanSeek
+        }
+        if let duration = position.recordingTime?.duration, duration.valid {
+            currentPlayable?.length = Self.kirinoSeconds(duration)
+        }
+        if let elapsed = position.elapsed {
+            playbackStatus.time = Self.kirinoSeconds(elapsed)
+        } else if !preservesTimeline {
+            playbackStatus.time = 0
+        }
+        if let fraction = position.bytePosition?.fraction {
+            playbackStatus.position = Float(fraction)
+            playbackStatus.bytePosition = Float(fraction)
+        } else if !preservesTimeline {
+            playbackStatus.position = 0
+            playbackStatus.bytePosition = 0
+        }
+        if let date = position.recordingStart.estimatedDate {
+            currentPlayable?.initialNetworkTime = date
+        }
+        if playbackStatus.time > 0 { didObservePlaybackProgressForRestore = true }
+        applyKirinoState(position.state)
+        requestPlaybackRestoreIfPossible(trigger: "kirino-position")
+        if position.bytePosition?.fraction != nil {
+            savePlaybackPositionIfNeeded()
+        }
+    }
+
+    private func applyKirinoState(_ state: PlaybackState) {
+        guard kirinoPlaybackState != .failed else { return }
+        kirinoPlaybackState = state
+        if state != .playing && state != .buffering { dismissCommercialBreakRecommendation() }
+        isKirinoBuffering = state == .buffering
+        let playing =
+            state != .failed && state != .ended
+            && (requestedPlayingState
+                ?? (state == .preparing ? isPlaying : state == .playing || state == .buffering))
+        isPlaying = playing
+        playbackStatus.isPlaying = playing
+        if state == .failed {
+            resetCommercialBreakNotice()
+            _ = finishNativeRecording()
+            isPlaybackLoading = false
+            requestedPlayingState = nil
+            if let engine = kirinoEngine {
+                playbackErrorContext = nil
+                recordKirinoError(fallbackPlaybackErrorMessage, operation: "再生中", engine: engine)
+            }
+        }
+        if state == .playing {
+            didObservePlayingForRestore = true
+            requestPlaybackRestoreIfPossible(trigger: "kirino-playing")
+        }
+    }
+
+    private func applyKirinoCapabilities(_ capabilities: InputCapabilitySnapshot) {
+        kirinoCommercialSkipAvailable = capabilities.commercialSkip == .available
+        if let duration = capabilities.recordingTime?.duration, duration.valid {
+            currentPlayable?.length = Self.kirinoSeconds(duration)
+        }
+    }
+
+    nonisolated private static func kirinoSeconds(_ time: PlaybackTime) -> Double {
+        guard time.valid, time.timescale > 0 else { return 0 }
+        return Double(time.value) / Double(time.timescale)
+    }
+
     private func finishPlaybackMetadataTask(id: UUID) {
         guard playbackMetadataTaskID == id else { return }
         playbackMetadataTaskID = nil
@@ -689,12 +1525,11 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         expectedPlayableID: String
     ) {
         guard var activePlayable = currentPlayable,
-            activePlayable.id == expectedPlayableID
+            activePlayable.id == expectedPlayableID,
+            activePlayable.streamURL == refreshedPlayable.streamURL
         else { return }
 
-        activePlayable.headers = refreshedPlayable.headers
         if case .recordedFile = activePlayable.source {
-            activePlayable.streamURL = refreshedPlayable.streamURL
             activePlayable.serverId = refreshedPlayable.serverId
             activePlayable.source = refreshedPlayable.source
             activePlayable.program = refreshedPlayable.program
@@ -733,6 +1568,96 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     func setPlaying(_ enabled: Bool) {
+        guard canTogglePlayPause else { return }
+        if !enabled {
+            dismissCommercialBreakRecommendation()
+            dataBroadcastSession?.invalidateHybridcastPlayback()
+        }
+        if selectedKirinoForSession, playbackStartTask != nil {
+            guard !enabled else { return }
+            cancelPlaybackStartTask()
+            if let kirinoEngine {
+                self.kirinoEngine = nil
+                kirinoIsPrepared = false
+                isKirinoBuffering = false
+                kirinoPosition = nil
+                let live = kirinoLiveSession
+                kirinoLiveSession = nil
+                kirinoRecordingAvailable = false
+                playerTeardownTask = Task {
+                    await live?.close()
+                    await Self.stopKirinoPlaybackEngine(kirinoEngine)
+                }
+            }
+            isPlaying = false
+            isPlaybackLoading = false
+            playbackStatus.isPlaying = false
+            requestedPlayingState = nil
+            return
+        }
+        if selectedKirinoForSession {
+            guard let kirinoEngine else {
+                if enabled, currentPlayable != nil { reloadCurrentPlayable() }
+                return
+            }
+            if enabled, usesBufferedPlayback, !isPlaying {
+                kirinoDVR?.resume()
+                return
+            }
+            requestedPlayingState = enabled
+            let previous = kirinoCommandTask
+            let task = Task { @MainActor [weak self, weak kirinoEngine] in
+                await previous?.value
+                guard !Task.isCancelled, let self, let kirinoEngine,
+                    self.kirinoEngine === kirinoEngine,
+                    self.requestedPlayingState == enabled, self.canTogglePlayPause
+                else { return }
+                if !enabled { await self.kirinoDVR?.prepareToPause() }
+                let capabilities = await kirinoEngine.inputCapabilities
+                let state = await kirinoEngine.state
+                guard !Task.isCancelled, self.kirinoEngine === kirinoEngine,
+                    self.requestedPlayingState == enabled, self.canTogglePlayPause
+                else { return }
+                self.applyKirinoState(state)
+                guard self.canTogglePlayPause else { return }
+                if enabled && (state == .playing || state == .buffering) {
+                    self.requestedPlayingState = nil
+                    return
+                }
+                do {
+                    if enabled {
+                        if state == .ended, capabilities?.finite == true {
+                            self.invalidateCommercialSkipUndoForSeek()
+                            _ = try await kirinoEngine.seek(toByteFraction: 0)
+                            guard !Task.isCancelled, self.kirinoEngine === kirinoEngine,
+                                self.requestedPlayingState == enabled, self.canTogglePlayPause
+                            else { return }
+                        }
+                        try PlaybackAudioSessionCoordinator.shared.activate(owner: kirinoEngine)
+                        try await kirinoEngine.play()
+                    } else {
+                        await kirinoEngine.pause()
+                    }
+                    guard !Task.isCancelled, self.kirinoEngine === kirinoEngine,
+                        self.requestedPlayingState == enabled, self.canTogglePlayPause
+                    else { return }
+                    self.isPlaying = enabled
+                    self.playbackStatus.isPlaying = enabled
+                    self.requestedPlayingState = nil
+                } catch {
+                    let state = await kirinoEngine.state
+                    guard !Task.isCancelled, self.kirinoEngine === kirinoEngine else { return }
+                    self.applyKirinoState(state)
+                    self.requestedPlayingState = nil
+                    self.recordKirinoError(
+                        String(describing: error), operation: enabled ? "再生" : "一時停止",
+                        engine: kirinoEngine)
+                    self.logger.error("Kirino playback transition failed: \(error)")
+                }
+            }
+            kirinoCommandTask = task
+            return
+        }
         guard let player else { return }
         if playbackStartTask != nil {
             guard !enabled else { return }
@@ -765,42 +1690,26 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             requestedPlayingState = nil
             return
         }
-        guard let expectedPlayableID = currentPlayable?.id else {
+        guard let playable = currentPlayable else {
             requestedPlayingState = nil
             return
         }
 
         let transitionID = UUID()
         playbackTransitionID = transitionID
-        let headerProvider = currentPlayable?.serverId.flatMap { manager?.providers[$0] }
-        let taskLogger = logger
         playbackTransitionTask = Task { @MainActor [weak self, weak player] in
-            let refreshedHeaders: [String: String]?
-            if let headerProvider {
-                do {
-                    refreshedHeaders = try await headerProvider.fetchHeaders()
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    taskLogger.error("Failed to fetch fresh headers: \(error)")
-                    refreshedHeaders = nil
+            guard let self, let player else { return }
+            defer {
+                if playbackTransitionID == transitionID {
+                    requestedPlayingState = nil
+                    playbackTransitionID = nil
+                    playbackTransitionTask = nil
                 }
-            } else {
-                taskLogger.warning(
-                    "Failed to fetch fresh headers: No manager, playable, serverId, or provider")
-                refreshedHeaders = nil
             }
-
-            guard !Task.isCancelled, let self, let player,
-                playbackTransitionID == transitionID,
-                requestedPlayingState == true,
-                self.player === player,
-                currentPlayable?.id == expectedPlayableID
-            else {
-                return
-            }
-            if let refreshedHeaders {
-                currentPlayable?.headers = refreshedHeaders
-            }
+            guard await refreshVLCPlaybackHeaders(for: playable), !Task.isCancelled,
+                playbackTransitionID == transitionID, requestedPlayingState == true,
+                self.player === player, currentPlayable?.id == playable.id
+            else { return }
             if let media = player.media, let headers = currentPlayable?.headers {
                 media.removeAllHTTPHeaders()
                 for (key, value) in headers {
@@ -809,6 +1718,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             }
 
             player.rate = playbackRate
+            PlaybackAudioSessionCoordinator.shared.retain(owner: player)
             if player.isSeekable {
                 player.play()
             } else {
@@ -818,14 +1728,29 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             isPlaying = true
             playbackStatus.isPlaying = true
             playbackStatus.rate = playbackRate
-            requestedPlayingState = nil
-            playbackTransitionID = nil
-            playbackTransitionTask = nil
-            scheduleTrackLoading(
-                for: player,
-                expectedPlayableID: expectedPlayableID
-            )
+            scheduleTrackLoading(for: player, expectedPlayableID: playable.id)
         }
+    }
+
+    private func refreshVLCPlaybackHeaders(for playable: Playable) async -> Bool {
+        guard let serverID = playable.serverId, let manager else { return true }
+        do {
+            let headers = try await manager.playbackHeaders(
+                serverID: serverID, streamURL: playable.streamURL)
+            guard !Task.isCancelled, currentPlayable?.streamURL == playable.streamURL else {
+                return false
+            }
+            currentPlayable?.headers = headers
+        } catch let error as ServerManagerError {
+            guard !Task.isCancelled else { return false }
+            playbackErrorMessage = error.localizedDescription
+            isPlaybackLoading = false
+            return false
+        } catch {
+            guard !Task.isCancelled else { return false }
+            logger.warning("VLC header refresh failed, proceeding with existing headers: \(error)")
+        }
+        return true
     }
 
     private static func refreshedPlayableForPlaybackIfReady(
@@ -884,19 +1809,6 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             }
         }
 
-        if let serverId = playable.serverId,
-            let provider = manager.providers[serverId]
-        {
-            do {
-                let headers = try await provider.fetchHeaders()
-                guard !Task.isCancelled else { return nil }
-                playable.headers = headers
-            } catch {
-                guard !Task.isCancelled else { return nil }
-                logger.error("Failed to fetch fresh headers: \(error)")
-            }
-        }
-
         guard !Task.isCancelled else { return nil }
         return playable
     }
@@ -907,21 +1819,69 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     func setRate(_ rate: Float) {
-        playbackRate = rate
-        playbackStatus.rate = rate
-        if isPlaying {
-            player?.rate = rate
+        guard playbackRateOptions.contains(rate) else { return }
+        if kirinoEngine != nil {
+            enqueueKirinoCommand(operation: "再生速度変更") {
+                try await $0.setRate(Double(rate))
+            } onSuccess: { [weak self] in
+                self?.applyPlaybackRate(rate)
+            }
+        } else {
+            if isPlaying { player?.rate = rate }
+            applyPlaybackRate(rate)
         }
     }
 
+    private func applyPlaybackRate(_ rate: Float) {
+        if rate != 1 { dismissCommercialBreakRecommendation() }
+        playbackRate = rate
+        playbackStatus.rate = rate
+    }
+
     func seek(to position: Float) {
+        if isDVRMode {
+            dataBroadcastSession?.invalidateHybridcastPlayback()
+            kirinoDVR?.seek(to: Double(position))
+            return
+        }
+        if kirinoEngine != nil {
+            guard kirinoCanSeek, position.isFinite else { return }
+            dataBroadcastSession?.invalidateHybridcastPlayback()
+            invalidateCommercialSkipUndoForSeek()
+            let fraction = min(max(0, Double(position)), 1)
+            enqueueKirinoCommand(operation: "シーク（バイト位置）", resetsInformation: true) {
+                _ = try await $0.seek(toByteFraction: fraction)
+            }
+            return
+        }
         guard let player, player.isSeekable else { return }
         player.position = Double(position)
         playbackStatus.position = position
     }
 
     func seek(toTime time: Double) {
-        guard let player, player.isSeekable, time.isFinite else { return }
+        guard canSeekByTime, time.isFinite else { return }
+        if isDVRMode {
+            dataBroadcastSession?.invalidateHybridcastPlayback()
+            kirinoDVR?.seek(to: time / playbackTimelineDuration)
+            return
+        }
+        if kirinoEngine != nil {
+            dataBroadcastSession?.invalidateHybridcastPlayback()
+            let maximumSafeTime = Double(Int64.max / 1_000_000)
+            let declaredDuration = currentPlayable?.length ?? maximumSafeTime
+            let maximumTime =
+                declaredDuration.isFinite && declaredDuration > 0
+                ? min(declaredDuration.nextDown, maximumSafeTime) : maximumSafeTime
+            let target = min(max(0, time), maximumTime)
+            invalidateCommercialSkipUndoForSeek()
+            enqueueKirinoCommand(operation: "シーク（経過時間）", resetsInformation: true) {
+                _ = try await $0.seek(
+                    toElapsed: PlaybackTime(value: Int64(target * 1_000_000), timescale: 1_000_000))
+            }
+            return
+        }
+        guard let player else { return }
         let duration = currentPlayable?.length ?? 0
         let clampedTime =
             duration.isFinite && duration > 0
@@ -937,6 +1897,8 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     func setVolume(_ value: Float) {
+        guard value.isFinite else { return }
+        guard supportsPlayerVolume else { return }
         volume = min(max(0, value), 200)
         applyAudioOutput()
     }
@@ -947,11 +1909,29 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     func toggleMute() {
+        guard supportsPlayerVolume else { return }
         isMuted.toggle()
         applyAudioOutput()
     }
 
     func selectAudioTrack(_ selection: PlayerAudioTrackSelection?) {
+        if kirinoEngine != nil {
+            if let selection {
+                selectKirinoAudioTrack(
+                    selection.track,
+                    program: selection.dualMonoRole == .sub ? .sub : .main)
+            } else {
+                enqueueKirinoCommand(
+                    operation: "音声選択",
+                    { try await $0.selectAudio(.disabled) },
+                    onSuccess: { [weak self] in
+                        self?.selectedAudioTrack = nil
+                        self?.selectedAudioTrackID = nil
+                        self?.submittedKirinoAudioOutput = .direct
+                    })
+            }
+            return
+        }
         guard let player else { return }
 
         if let selection {
@@ -974,7 +1954,107 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         selectedAudioTrackID = nil
     }
 
+    private func selectKirinoAudioTrack(
+        _ requestedTrack: PlayerAudioTrack, program: DualMonoSelection
+    ) {
+        guard
+            let track = kirinoTracks.first(where: {
+                $0.kind == .audio && String($0.id.value) == requestedTrack.id
+            })
+        else { return }
+        enqueueKirinoCommand(operation: "音声選択") { [weak self] engine in
+            guard let self else { return }
+            let preference = await self.preferredKirinoAudioOutput
+            let output: PlayerKirinoAudioOutput
+            if preference == .direct {
+                output = .direct
+            } else {
+                let information = await engine.trackInformation()
+                let audio = information.tracks.first { $0.id == track.id }?.audio
+                output = preference.resolved(for: audio)
+            }
+            try Task.checkCancellation()
+            try await engine.selectAudio(
+                .specified(track.id), dualMono: program, output: output.mode)
+            await self.storeSubmittedKirinoAudioOutput(output, engine: engine)
+        }
+    }
+
+    func selectKirinoAudioOutput(_ output: PlayerKirinoAudioOutput) {
+        guard canChangeKirinoAudioOutput, kirinoAudioOutputOptions.contains(output) else {
+            return
+        }
+        enqueueKirinoCommand(operation: "音声出力") { [weak self] engine in
+            guard let self else { return }
+            let information = await engine.trackInformation()
+            let selection = information.audioSelection
+            guard selection.availability == .available || selection.availability == .pending else {
+                return
+            }
+            let targetID: PlaybackTrackID?
+            switch selection.requested {
+            case .automatic:
+                targetID = selection.appliedTrack
+            case .specified(let requested):
+                targetID = selection.availability == .pending ? requested : selection.appliedTrack
+            case .disabled:
+                return
+            }
+            guard let id = targetID,
+                let audio = information.tracks.first(where: { $0.id == id })?.audio,
+                output.resolved(for: audio) == output
+            else { return }
+
+            let submittedOutput = await self.submittedKirinoAudioOutput
+            try Task.checkCancellation()
+            if submittedOutput != output {
+                let track: TrackSelection =
+                    selection.requested == .automatic ? .automatic : .specified(id)
+                try await engine.selectAudio(
+                    track, dualMono: selection.dualMono ?? .main, output: output.mode)
+            }
+            await self.storeSubmittedKirinoAudioOutput(
+                output, engine: engine, rememberPreference: true)
+        }
+    }
+
+    private func storeSubmittedKirinoAudioOutput(
+        _ output: PlayerKirinoAudioOutput, engine: PlaybackSession, rememberPreference: Bool = false
+    ) {
+        guard kirinoEngine === engine else { return }
+        submittedKirinoAudioOutput = output
+        if rememberPreference { preferredKirinoAudioOutput = output }
+    }
+
+    private func applyKirinoAudioSelection(_ selection: TrackSelectionValue) {
+        kirinoAudioSelectionAvailable = selection.availability == .available
+        guard selection.availability != .pending else { return }
+        selectedAudioTrackID = selection.appliedTrack.map { String($0.value) }
+        selectedAudioTrack = availableAudioTracks.first { $0.id == selectedAudioTrackID }
+        kirinoAACProgram = selection.dualMono ?? .main
+    }
+
+    private func applyKirinoVideoSelection(_ selection: TrackSelectionValue) {
+        guard selection.availability != .pending else { return }
+        selectedVideoTrackID = selection.appliedTrack.map { String($0.value) }
+        selectedVideoTrack = availableVideoTracks.first { $0.id == selectedVideoTrackID }
+    }
+
     func selectVideoTrack(_ option: PlayerVideoTrack?) {
+        if kirinoEngine != nil {
+            if let option,
+                let track = kirinoTracks.first(where: {
+                    $0.kind == .video && String($0.id.value) == option.id
+                })
+            {
+                enqueueKirinoCommand(operation: "映像選択") {
+                    try await $0.selectVideo(.specified(track.id))
+                }
+            } else if option == nil {
+                enqueueKirinoCommand(operation: "映像選択") { try await $0.selectVideo(.disabled) }
+            }
+            return
+        }
         guard let player,
             let option,
             let index = player.videoTracks.firstIndex(where: { $0.trackId == option.id })
@@ -988,23 +2068,35 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     func selectAudioStereoMode(_ mode: PlayerAudioStereoMode) {
+        guard supportsVLCPlaybackOptions else { return }
         selectedAudioStereoMode = mode
         applyAudioStereoMode()
     }
 
     func selectAudioMixMode(_ mode: PlayerAudioMixMode) {
+        guard supportsVLCPlaybackOptions else { return }
         selectedAudioMixMode = mode
         applyAudioMixMode()
     }
 
     func setSubtitleEnabled(_ enabled: Bool) {
         isSubtitleEnabled = enabled
+        if kirinoEngine != nil {
+            enqueueKirinoCommand(operation: "字幕設定") {
+                try await $0.setCaptionSettings(
+                    CaptionSettings(
+                        visible: enabled, fonts: .init(families: Self.captionFontFamilies)),
+                    for: .caption)
+            }
+            return
+        }
         applySubtitleSelection()
     }
 
     func togglePip() {
         guard isPipAvailable else { return }
         isPipEnabled.toggle()
+        pipRequest = PipRequest(enabled: isPipEnabled)
     }
 
     func setPipEnabled(_ enabled: Bool) {
@@ -1012,16 +2104,155 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         togglePip()
     }
 
-    func skip(by seconds: Double) {
+    func setCommercialSkipEnabled(_ enabled: Bool) {
+        guard enabled != isCommercialSkipEnabled else { return }
+        isCommercialSkipEnabled = enabled
+        if !enabled {
+            invalidateCommercialSkipUndoForSeek()
+        }
+        if let engine = kirinoEngine {
+            enqueueCommercialSkipConfiguration(for: engine)
+        }
+    }
+
+    @discardableResult
+    private func enqueueCommercialSkipConfiguration(for engine: PlaybackSession)
+        -> Task<Void, Error>
+    {
+        let previous = kirinoCommercialSkipConfigurationTask
+        let task = Task { @MainActor [weak self, weak engine] in
+            _ = await previous?.result
+            guard let self, let engine, self.kirinoEngine === engine else { return }
+            do {
+                try await engine.setCommercialSkip(
+                    .init(
+                        searchEffort: .automatic, probeWindowSeconds: 2,
+                        notifyBreakStarts: self.isCommercialSkipEnabled))
+            } catch {
+                self.logger.warning("Commercial skip configuration failed: \(error)")
+                throw error
+            }
+        }
+        kirinoCommercialSkipConfigurationTask = task
+        return task
+    }
+
+    private func invalidateCommercialSkipUndoForSeek() {
+        commercialSkipSeekRevision &+= 1
+        resetCommercialBreakNotice()
+    }
+
+    /// シークや一時停止でスキップを中断できるよう、`enqueueKirinoCommand` の直列キューには載せない。
+    func skipCommercial(fromRecommendation: Bool = false) {
+        guard fromRecommendation ? canSkipRecommendedCommercial : canSkipCommercial,
+            let engine = kirinoEngine
+        else { return }
+        let seekRevision = commercialSkipSeekRevision
+        dismissCommercialBreakRecommendation()
+        commercialSkipOperation = .skip(
+            recommendationRevision: fromRecommendation ? seekRevision : nil)
+        setControlsVisible(true)
+        let pending = kirinoCommandTask
+        Task { @MainActor [weak self] in
+            await pending?.value
+            guard let self, self.kirinoEngine === engine else { return }
+            defer {
+                if self.kirinoEngine === engine {
+                    self.commercialSkipOperation = nil
+                    if self.showControls { self.startControlsAutoHide() }
+                }
+            }
+            guard self.commercialSkipSeekRevision == seekRevision else { return }
+            do {
+                let result = try await engine.skipCommercial()
+                guard self.kirinoEngine === engine,
+                    self.commercialSkipSeekRevision == seekRevision
+                else { return }
+                self.logger.info("Commercial skip: \(String(describing: result.outcome))")
+                if result.outcome == .noBreakFound {
+                    self.seekFeedbackRequest = .init(text: "CMスキップ先が見つかりませんでした", duration: 2)
+                }
+                if result.target != nil, self.supportsCommercialSkip {
+                    if result.canUndo {
+                        self.offerCommercialSkipUndo(
+                            fromRecommendation ? .transportAndNotice : .transport)
+                    } else {
+                        self.dismissCommercialSkipUndo()
+                    }
+                }
+            } catch PlaybackFailure.cancelled {
+                self.logger.debug("Commercial skip cancelled before starting")
+            } catch {
+                guard self.kirinoEngine === engine else { return }
+                self.recordKirinoError(
+                    String(describing: error), operation: "CMスキップ", engine: engine)
+            }
+        }
+    }
+
+    func undoCommercialSkip(fromNotice: Bool = false) {
+        guard fromNotice ? canUndoCommercialSkipFromNotice : canUndoCommercialSkip,
+            let engine = kirinoEngine
+        else { return }
+        let showsNotice =
+            commercialBreakNotice.undoInNotice != nil
+            || commercialBreakNotice.recommendation != nil
+        commercialSkipOperation = .undo(
+            noticeRevision: showsNotice ? commercialSkipSeekRevision : nil)
+        let undo = enqueueKirinoCommand(operation: "CMスキップの取り消し", resetsInformation: true) {
+            try await $0.undoCommercialSkip()
+        } onSuccess: { [weak self] in
+            self?.resetCommercialBreakNotice()
+        }
+        Task { @MainActor [weak self, weak engine] in
+            await undo?.value
+            guard let self, let engine, self.kirinoEngine === engine else { return }
+            self.commercialSkipOperation = nil
+        }
+    }
+
+    @discardableResult
+    func skip(by seconds: Double) -> Bool {
+        guard
+            PlayerDVRPolicy.canSkip(
+                seconds: seconds, seekable: canSeekByTime, canRewind: canRewindPlayback)
+        else { return false }
+        if isDVRMode || (seconds < 0 && kirinoDVR?.canEnter == true) {
+            dataBroadcastSession?.invalidateHybridcastPlayback()
+            kirinoDVR?.skip(seconds: seconds)
+            return true
+        }
+        if kirinoEngine != nil {
+            guard kirinoPosition?.elapsed != nil else { return false }
+            let safeSeconds = min(
+                max(seconds, -Double(Int64.max / 1_000_000)),
+                Double(Int64.max / 1_000_000))
+            invalidateCommercialSkipUndoForSeek()
+            enqueueKirinoCommand(operation: "スキップ", resetsInformation: true) {
+                let position = await $0.position()
+                guard let elapsed = position.elapsed,
+                    position.seekCapabilities.elapsed == .available
+                else { throw PlaybackFailure.unsupported }
+                let duration = position.recordingTime?.duration.map(Self.kirinoSeconds)
+                let maximum = min(
+                    duration?.nextDown ?? Double(Int64.max / 1_000_000),
+                    Double(Int64.max / 1_000_000))
+                let target = min(max(0, Self.kirinoSeconds(elapsed) + safeSeconds), maximum)
+                _ = try await $0.seek(
+                    toElapsed: PlaybackTime(
+                        value: Int64(target * 1_000_000), timescale: 1_000_000))
+            }
+            return true
+        }
         let milliseconds = seconds * 1_000
-        guard seconds.isFinite,
-            milliseconds >= Double(Int32.min),
+        guard milliseconds >= Double(Int32.min),
             milliseconds <= Double(Int32.max),
             let player
         else {
-            return
+            return false
         }
         player.jump(withOffset: Int32(milliseconds.rounded()))
+        return true
     }
 
     private func loadAudioTracks() {
@@ -1252,7 +2483,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         guard let targetService = resolvedArtworkLogoTargetService(from: metadata) else { return }
 
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession else { return }
 
             let data: Data
             do {
@@ -1494,6 +2725,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         switch result {
         case .clear:
             guard currentPlayable?.id == expectedPlayableID else { return }
+            guard !selectedKirinoForSession || !hasKirinoFollowingInformation else { return }
             if nextProgram != nil {
                 nextProgram = nil
             }
@@ -1519,6 +2751,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                 playable.displayService ?? manager.service(serviceUniqueId: serviceUniqueId)
             guard let resolvedService else {
                 guard currentPlayable?.id == expectedPlayableID else { return }
+                guard !selectedKirinoForSession || !hasKirinoFollowingInformation else { return }
                 if nextProgram != nil {
                     nextProgram = nil
                 }
@@ -1539,6 +2772,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             )
         default:
             guard currentPlayable?.id == expectedPlayableID else { return }
+            guard !selectedKirinoForSession || !hasKirinoFollowingInformation else { return }
             if nextProgram != nil {
                 nextProgram = nil
             }
@@ -1551,13 +2785,151 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         expectedPlayableID: String
     ) {
         guard currentPlayable?.id == expectedPlayableID else { return }
-        if currentPlayable?.program != current {
-            currentPlayable?.program = current
-            dataBroadcastSession?.refreshProgramInfo()
+        let resolvedNext =
+            selectedKirinoForSession && hasKirinoFollowingInformation
+            ? kirinoFollowingProgram : next
+        let didChange = currentPlayable?.program != current || nextProgram != resolvedNext
+        if currentPlayable?.program != current { currentPlayable?.program = current }
+        if nextProgram != resolvedNext { nextProgram = resolvedNext }
+        if didChange { dataBroadcastSession?.refreshProgramInfo() }
+    }
+
+    private func updateKirinoServiceID(_ serviceID: PlaybackServiceID?) {
+        guard kirinoServiceID != serviceID else { return }
+        resetCommercialBreakNotice()
+        kirinoServiceID = serviceID
+        kirinoProgramService = nil
+        kirinoProgramPresentation = .init()
+        kirinoInformationScope = nil
+        if let playable = currentPlayable {
+            publishKirinoProgram(on: playable)
         }
-        if nextProgram != next {
-            nextProgram = next
+    }
+
+    private func applyKirinoServiceInformation(
+        _ information: ServiceContentValue,
+        playable: inout Playable
+    ) {
+        guard let selectedService = kirinoServiceID else { return }
+        if let service = KirinoSIMapper.service(
+            in: information.services, selected: selectedService)
+        {
+            kirinoProgramService = service
+            playable.overriddenService = service.originalNetworkID.map { networkID in
+                PlayableServiceOverride(
+                    serviceId: Int(service.serviceID), networkId: Int(networkID),
+                    transportStreamId: Int(service.streamID), name: service.name)
+            }
+        } else if information.services.contains(where: { $0.id == selectedService })
+            || information.state == .available || information.state == .absent
+            || information.state == .unsupported
+        {
+            kirinoProgramService = nil
+            playable.overriddenService = nil
+            kirinoProgramPresentation.resetPresented()
+            kirinoProgramPresentation.received = nil
+            return
         }
+        guard let service = kirinoProgramService else { return }
+        switch information.programState {
+        case .absent:
+            kirinoProgramPresentation.received = nil
+        case .available, .partial, .limited:
+            let programs = information.programs.compactMap {
+                KirinoSIMapper.program($0, service: service)
+            }
+            let present = programs.filter { !$0.content.following }
+            if present.count == 1, let present = present.first {
+                let following = programs.filter {
+                    $0.content.following && $0.sharesSignalling(with: present)
+                }
+                kirinoProgramPresentation.received = kirinoProgramContent(
+                    present: present, following: following.count == 1 ? following.first : nil,
+                    expectedPlayableID: playable.id)
+            } else if information.programState == .available {
+                kirinoProgramPresentation.received = nil
+            }
+        case .unobserved, .stale, .unsupported:
+            break
+        }
+    }
+
+    private func applyKirinoPresentFollowing(
+        _ snapshot: PresentedProgramValue, expectedPlayableID: String
+    ) {
+        guard currentPlayable?.id == expectedPlayableID else { return }
+        guard snapshot.state == .known, let content = snapshot.present,
+            !content.following, let service = kirinoProgramService,
+            let present = KirinoSIMapper.program(content, service: service)
+        else {
+            kirinoProgramPresentation.presented = nil
+            return
+        }
+        kirinoProgramPresentation.presented = kirinoProgramContent(
+            present: present,
+            following: snapshot.following.flatMap {
+                KirinoSIMapper.program($0, service: service)
+            },
+            expectedPlayableID: expectedPlayableID)
+    }
+
+    private func kirinoProgramContent(
+        present: KirinoSIMapper.Program, following: KirinoSIMapper.Program?,
+        expectedPlayableID: String
+    ) -> KirinoProgramContent {
+        let matchingFollowing = following.flatMap { event in
+            event.content.following && event.sharesSignalling(with: present) ? event : nil
+        }
+        return KirinoProgramContent(
+            present: KirinoSIMapper.programOverride(present),
+            following: kirinoProgram(matchingFollowing, expectedPlayableID: expectedPlayableID))
+    }
+
+    private func publishKirinoProgram(on original: Playable) {
+        let selected = kirinoProgramPresentation.selected(
+            allowsReceived: kirinoLiveSession != nil && !usesBufferedPlayback)
+        var playable = original
+        playable.programAvailability = selected == nil ? .unavailable : .available
+        playable.overriddenProgram = selected?.present
+        hasKirinoFollowingInformation = true
+        kirinoFollowingProgram = selected?.following
+        let didChange = currentPlayable != playable || nextProgram != selected?.following
+        if currentPlayable != playable { currentPlayable = playable }
+        if nextProgram != selected?.following { nextProgram = selected?.following }
+        if didChange { dataBroadcastSession?.refreshProgramInfo() }
+    }
+
+    private func updateKirinoTracks(_ information: TrackInformationValue) {
+        if kirinoTrackInformation != information { kirinoTrackInformation = information }
+        let tracks = information.tracks
+        let audioTracks = tracks.compactMap { track -> PlayerAudioTrack? in
+            guard track.kind == .audio else { return nil }
+            return PlayerAudioTrack(
+                id: String(track.id.value), name: track.languages.first?.code ?? "音声",
+                channels: Int(track.audio?.channels ?? 0),
+                isDualMono: track.audio?.layout == .dualMono
+                    || track.audio?.declaredLayout == .dualMono)
+        }
+        if availableAudioTracks != audioTracks { availableAudioTracks = audioTracks }
+        let videoTracks = tracks.compactMap { track -> PlayerVideoTrack? in
+            guard track.kind == .video else { return nil }
+            return PlayerVideoTrack(
+                id: String(track.id.value), name: String(describing: track.codec))
+        }
+        if availableVideoTracks != videoTracks { availableVideoTracks = videoTracks }
+        selectedAudioTrack = availableAudioTracks.first { $0.id == selectedAudioTrackID }
+        selectedVideoTrack = availableVideoTracks.first { $0.id == selectedVideoTrackID }
+    }
+
+    private func kirinoProgram(
+        _ event: KirinoSIMapper.Program?, expectedPlayableID: String
+    ) -> Program? {
+        guard let event, currentPlayable?.id == expectedPlayableID else { return nil }
+        var program = KirinoSIMapper.programOverride(event).toProgramOrNil()
+        program?.id =
+            "kirino-\(event.originalNetworkID)-\(event.streamID)-\(event.serviceID)-\(event.content.eventID)"
+        program?.serverId = currentPlayable?.serverId ?? ""
+        return program
     }
 
     func collapse() {
@@ -1594,10 +2966,12 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
 
     private func startControlsAutoHide() {
         controlsTimer?.invalidate()
+        guard !keepsControlsVisible else { return }
         controlsTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in
             guard let self else { return }
             Task { @MainActor in
-                if self.isScrubbing {
+                guard !self.keepsControlsVisible else { return }
+                if self.isScrubbing || self.commercialSkipControl == .skipping {
                     self.startControlsAutoHide()
                     return
                 }
@@ -1620,10 +2994,44 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     func stop() {
+        if selectedKirinoForSession {
+            dataBroadcastSession?.stop()
+            dataBroadcastSession = nil
+        }
         _ = endScrubbing()
         savePlaybackPositionIfNeeded()
         cancelPlaybackOperationTasks()
         player?.stop()
+        if let player { Self.releasePlaybackAudioSession(owner: player) }
+        kirinoEventTask?.cancel()
+        kirinoEventTask = nil
+        kirinoInformationTask?.cancel()
+        kirinoInformationTask = nil
+        let recordingToFinish = finishNativeRecording()
+        let dvrToRelease = kirinoDVR
+        kirinoDVR = nil
+        let liveToRelease = kirinoLiveSession
+        kirinoLiveSession = nil
+        kirinoDVRSettings = nil
+        kirinoRecordingAvailable = false
+        let engineToRelease = kirinoEngine
+        kirinoCommandTask?.cancel()
+        let pendingCommands = kirinoCommandTask
+        kirinoCommandTask = nil
+        kirinoEngine = nil
+        kirinoPlaybackState = nil
+        kirinoIsPrepared = false
+        isKirinoBuffering = false
+        kirinoPosition = nil
+        if let engineToRelease {
+            playerTeardownTask = Task {
+                await pendingCommands?.value
+                await dvrToRelease?.close()
+                await recordingToFinish?.value
+                await liveToRelease?.close()
+                await Self.stopKirinoPlaybackEngine(engineToRelease)
+            }
+        }
         if isRecording {
             player?.stopRecording()
             isRecording = false
@@ -1656,6 +3064,8 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     private func cancelPlaybackOperationTasks() {
+        resetCommercialBreakNotice()
+        kirinoCaptureTask?.cancel()
         cancelPlaybackStartTask()
         playbackTransitionTask?.cancel()
         playbackTransitionTask = nil
@@ -1683,6 +3093,35 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         dataBroadcastSession = nil
         savePlaybackPositionIfNeeded()
         cancelPlaybackOperationTasks()
+        kirinoEventTask?.cancel()
+        kirinoEventTask = nil
+        kirinoInformationTask?.cancel()
+        kirinoInformationTask = nil
+        let recordingToFinish = finishNativeRecording()
+        let dvrToRelease = kirinoDVR
+        kirinoDVR = nil
+        let liveToRelease = kirinoLiveSession
+        kirinoLiveSession = nil
+        kirinoDVRSettings = nil
+        kirinoRecordingAvailable = false
+        let engineToRelease = kirinoEngine
+        kirinoCommandTask?.cancel()
+        let pendingCommands = kirinoCommandTask
+        kirinoCommandTask = nil
+        kirinoEngine = nil
+        kirinoPlaybackState = nil
+        kirinoIsPrepared = false
+        isKirinoBuffering = false
+        kirinoPosition = nil
+        kirinoFollowingProgram = nil
+        hasKirinoFollowingInformation = false
+        kirinoProgramPresentation = .init()
+        kirinoProgramService = nil
+        kirinoInformationScope = nil
+        kirinoTrackInformation = nil
+        kirinoInputFormat = nil
+        kirinoServiceID = nil
+        kirinoAACProgram = .main
         captionUpdateTask?.cancel()
         captionUpdateTask = nil
         captionUpdateTaskID = nil
@@ -1708,13 +3147,39 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                 let teardown = VLCMediaPlayerTeardown(player: playerToRelease)
                 playerTeardownTask = Task {
                     await teardown.stopAndRelease(wasRecording: wasRecording)
+                    Self.releasePlaybackAudioSession(owner: playerToRelease)
+                    await pendingCommands?.value
+                    if let engineToRelease {
+                        await dvrToRelease?.close()
+                        await recordingToFinish?.value
+                        await liveToRelease?.close()
+                        await Self.stopKirinoPlaybackEngine(engineToRelease)
+                    }
+                }
+            } else if let engineToRelease {
+                playerTeardownTask = Task {
+                    await pendingCommands?.value
+                    await dvrToRelease?.close()
+                    await recordingToFinish?.value
+                    await liveToRelease?.close()
+                    await Self.stopKirinoPlaybackEngine(engineToRelease)
                 }
             }
         } else {
             player?.stop()
+            if let player { Self.releasePlaybackAudioSession(owner: player) }
             if isRecording {
                 player?.stopRecording()
                 isRecording = false
+            }
+            if let engineToRelease {
+                playerTeardownTask = Task {
+                    await pendingCommands?.value
+                    await dvrToRelease?.close()
+                    await recordingToFinish?.value
+                    await liveToRelease?.close()
+                    await Self.stopKirinoPlaybackEngine(engineToRelease)
+                }
             }
         }
 
@@ -1723,6 +3188,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         isPlaybackSeeking = false
         isPipEnabled = false
         isPipAvailable = false
+        pipRequest = nil
         availableAudioTracks = []
         selectedAudioTrack = nil
         selectedAudioTrackID = nil
@@ -1735,26 +3201,35 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         releaseSecurityScopedPlaybackURL()
     }
 
-    /// データ放送(BML)対応。実験的機能につき既定はオフ - see
-    /// kiririn/Features/Settings/DataBroadcastSettingsView.swift for the
-    /// toggle backing this key.
     private func setupDataBroadcastSessionIfNeeded() {
         dataBroadcastSession?.stop()
         dataBroadcastSession = nil
 
-        guard AppEnvironment.defaults.bool(forKey: DataBroadcastSettings.enabledKey) else {
-            return
-        }
-        guard case .liveService = currentPlayable?.source else { return }
-        guard let serverId = currentPlayable?.serverId,
+        guard DataBroadcastSettings.isEnabled() else { return }
+        let endpoint: DataBroadcastEndpoint?
+        if case .liveService = currentPlayable?.source,
+            let serverId = currentPlayable?.serverId,
             let provider = manager?.providers[serverId] as? (any DataBroadcastProviding),
             let service = currentPlayable?.displayService,
-            let endpoint = provider.dataBroadcastEndpoint(for: service)
-        else { return }
+            let serverEndpoint = provider.dataBroadcastEndpoint(for: service)
+        {
+            endpoint = serverEndpoint
+        } else {
+            guard selectedKirinoForSession else { return }
+            endpoint = nil
+        }
 
         let session = DataBroadcastSession(
             endpoint: endpoint,
-            postalCode: DataBroadcastSettings.postalCode(),
+            canUseHybridcast: { [weak self] in
+                guard let self, case .liveService = self.currentPlayable?.source else {
+                    return false
+                }
+                return self.selectedKirinoForSession
+                    && self.currentPlayable?.displayService?.isTerrestrialNetwork == true
+                    && self.requestedPlayingState != false
+                    && (self.kirinoDVR?.mode ?? .live) == .live
+            },
             programInfoProvider: { [weak self] in
                 self?.makeBMLProgramInfoPayload()
             },
@@ -1809,10 +3284,26 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         }
     }
 
-    /// BMLコンテンツからの音声ES切替 (object.setMainAudioStream)。VLCの音声
-    /// トラックをPID(または序数フォールバック)で選び、デュアルモノの主/副は
-    /// ステレオモード(左右チャンネル)へマップする。
+    /// BMLの音声ES切替をPIDまたは序数で解決する。デュアルモノの主/副は、
+    /// VLCでは左右チャンネル、KirinoPlayerではAACプログラムを選択する。
     private func handleBMLAudioStreamRequest(_ request: BMLAudioStreamRequest) {
+        if selectedKirinoForSession {
+            guard request.channelId != 3 else {
+                logger.warning("BML main+sub audio is unsupported by KirinoPlayer")
+                return
+            }
+            guard
+                let index = Self.bmlTrackIndex(
+                    trackIds: availableAudioTracks.map(\.id), pid: request.pid,
+                    ordinal: request.audioIndex)
+            else {
+                logger.warning("BML audio track is unavailable in KirinoPlayer")
+                return
+            }
+            let track = availableAudioTracks[index]
+            selectKirinoAudioTrack(track, program: request.channelId == 2 ? .sub : .main)
+            return
+        }
         guard let player else { return }
         let tracks = player.audioTracks
         guard
@@ -1871,6 +3362,9 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private func makeBMLProgramInfoPayload() -> BMLProgramInfoPayload? {
         guard let service = currentPlayable?.displayService else { return nil }
         let program = currentPlayable?.displayProgram
+        let following = nextProgram.flatMap { next in
+            next.serviceId == service.serviceId && next.networkId == service.networkId ? next : nil
+        }
         return BMLProgramInfoPayload(
             originalNetworkId: service.networkId,
             transportStreamId: service.transportStreamId,
@@ -1880,13 +3374,19 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             startTimeUnixMillis: program.map { $0.startAt.timeIntervalSince1970 * 1000 },
             durationSeconds: program?.duration,
             indefiniteDuration: false,
-            networkId: service.networkId
+            networkId: service.networkId,
+            eventDescription: program?.desc,
+            eventExtendedText: program?.extended?.map { "\($0.key)\n\($0.value)" }.joined(
+                separator: "\n"),
+            following: following.map { next in
+                BMLFollowingProgramInfoPayload(
+                    eventId: next.eventId, name: next.name,
+                    startTimeUnixMillis: next.startAt.timeIntervalSince1970 * 1000,
+                    durationSeconds: next.duration, description: next.desc)
+            }
         )
     }
 
-    /// Forwards the dボタン to the BML content as an ARIB DataButton key
-    /// press. The content itself toggles between invisible/visible in
-    /// response (DataButtonPressed event), exactly like a hardware receiver.
     func pressBMLDataButton() {
         _ = pressBMLKey(.data)
     }
@@ -1895,17 +3395,12 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     func pressBMLKey(_ key: ARIBRemoteKey) -> Bool {
         guard let session = dataBroadcastSession else { return false }
         if key == .data {
-            switch session.status {
-            case .unsupported, .failed:
-                return false
-            default:
-                break
-            }
+            guard session.canPressDataButton else { return false }
             session.pressDataButton()
             return true
         }
 
-        guard session.status == .active else { return false }
+        guard session.isInputActive, session.acceptsKey(key) else { return false }
         if let requiredGroup = key.requiredGroup {
             guard bmlContentVisible,
                 session.usedKeyGroups.contains(requiredGroup.rawValue)
@@ -1941,25 +3436,34 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         guard didApplyInitialPlaybackRestore else {
             return
         }
-        let liveBytePosition = player.map { Float($0.bytePosition) } ?? 0
-        let basePosition: Float = {
+        let basePosition: Float
+        let time: Double
+        if selectedKirinoForSession {
+            guard canTogglePlayPause, let snapshot = kirinoPosition,
+                snapshot.state != .preparing, snapshot.mediaTime.valid,
+                let fraction = snapshot.bytePosition?.fraction, fraction.isFinite
+            else { return }
+            basePosition = Float(fraction)
+            time = Self.kirinoSeconds(snapshot.mediaTime)
+        } else {
+            let liveBytePosition = player.map { Float($0.bytePosition) } ?? 0
             // 採用順
             // player.bytePosition > 0 (MPEG-TS のみ)
             // playbackStatus.bytePosition > 0 (MPEG-TS のみ)
             // player.position > 0
             // playbackStatus.position > 0
-            if liveBytePosition > 0 { return liveBytePosition }
-            if playbackStatus.bytePosition > 0 { return playbackStatus.bytePosition }
-            let livePosition = player.map { Float($0.position) } ?? 0
-            if livePosition > 0 { return livePosition }
-            return playbackStatus.position
-        }()
+            basePosition = {
+                if liveBytePosition > 0 { return liveBytePosition }
+                if playbackStatus.bytePosition > 0 { return playbackStatus.bytePosition }
+                let livePosition = player.map { Float($0.position) } ?? 0
+                if livePosition > 0 { return livePosition }
+                return playbackStatus.position
+            }()
+            time = playbackStatus.time
+            guard time > 0 else { return }
+        }
         let position = min(max(basePosition, 0), 1)
         guard position > 0 else { return }
-
-        // timeが0の場合はバッファへの記録ごとスキップ
-        let time = playbackStatus.time
-        guard time > 0 else { return }
 
         // 現在posをアクティブバッファに記録する
         if playbackPositionActiveBuffer == 0 {
@@ -2027,6 +3531,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
 
     private func requestPlaybackRestoreIfPossible(trigger: String) {
         guard !didApplyInitialPlaybackRestore else { return }
+        if selectedKirinoForSession, !kirinoCanRestorePosition { return }
         guard restoreAfterPlayingTask == nil else { return }
         guard didObservePlayingForRestore else { return }
         guard let playable = currentPlayable,
@@ -2037,7 +3542,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             (playable.length ?? 0) > 0
             || (player?.media?.length.intValue ?? 0) > 0
         let hasLoadCompletedSignal = didObservePlaybackProgressForRestore
-        guard hasKnownDuration || hasLoadCompletedSignal else {
+        guard selectedKirinoForSession || hasKnownDuration || hasLoadCompletedSignal else {
             logger.debug(
                 "restore waiting for duration/progress: id=\(playable.id), trigger=\(trigger), length=\(playable.length ?? 0), progress=\(didObservePlaybackProgressForRestore)"
             )
@@ -2074,6 +3579,9 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             guard !Task.isCancelled,
                 self?.currentPlayable?.id == expectedID
             else { return }
+            if self?.selectedKirinoForSession == true, self?.kirinoCanRestorePosition != true {
+                return
+            }
             self?.didApplyInitialPlaybackRestore = true
             guard let position else {
                 self?.logger.info("no playback position found: id=\(expectedID)")
@@ -2087,10 +3595,24 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                 }
                 return
             }
-            guard self?.currentPlayable?.id == expectedID,
-                let player = self?.player
-            else { return }
-            player.position = Double(position)
+            guard self?.currentPlayable?.id == expectedID else { return }
+            if let engine = self?.kirinoEngine {
+                self?.invalidateCommercialSkipUndoForSeek()
+                let seekTask = self?.enqueueKirinoCommand(
+                    operation: "再生位置復元", resetsInformation: true
+                ) { commandEngine in
+                    guard commandEngine === engine else { return }
+                    _ = try await commandEngine.seek(toByteFraction: Double(position))
+                }
+                await seekTask?.value
+                guard !Task.isCancelled, self?.kirinoEngine === engine,
+                    self?.currentPlayable?.id == expectedID
+                else { return }
+            } else if let player = self?.player {
+                player.position = Double(position)
+            } else {
+                return
+            }
             self?.logger.info(
                 "restored playback position: id=\(expectedID), requested=\(position)"
             )
@@ -2165,7 +3687,13 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         }
     }
 
+    private var kirinoCaptureTask: Task<Void, Never>?
+
     func takeCapture() {
+        if let engine = kirinoEngine {
+            takeKirinoCapture(engine: engine)
+            return
+        }
         guard let player else { return }
         let tempDir = FileManager.default.temporaryDirectory
         let fileName = UUID().uuidString + ".jpg"
@@ -2184,6 +3712,130 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             at: tempURL.path, withWidth: 0, andHeight: 0)
     }
 
+    private func saveCapturedImage(
+        at path: URL, programName: String?, serviceName: String?, capturedCaption: String?,
+        broadcastTime: Date, compositeDataBroadcast: Bool, overlayManifestIDs: [String]
+    ) async throws {
+        let captureSize = Self.captureImageSize(at: path)
+        if captureSize == nil,
+            compositeDataBroadcast || !overlayManifestIDs.isEmpty
+        {
+            logger.warning("capture composition skipped: image size unavailable")
+        }
+
+        var overlayImage: CGImage? = nil
+
+        var dataBroadcastOverlayImage: CGImage?
+        var dataBroadcastLayout: DataBroadcastCaptureLayout? = nil
+        if compositeDataBroadcast,
+            let captureSize,
+            let session = dataBroadcastSession,
+            let layout = session.captureLayout(outputHeight: captureSize.height),
+            let snapshot = await session.takeCaptureSnapshot(layout: layout)
+        {
+            dataBroadcastOverlayImage = snapshot.image
+            dataBroadcastLayout = snapshot.layout
+        }
+
+        if CaptureService.shared.shouldCompositePluginOverlay,
+            !overlayManifestIDs.isEmpty,
+            let captureSize
+        {
+            let targetSize = dataBroadcastLayout?.canvasSize ?? captureSize
+            let targetAspectRatio = Double(targetSize.width / targetSize.height)
+            overlayImage = await PluginOverlaySnapshotRegistry.shared.takeCompositeSnapshot(
+                for: id,
+                targetSize: targetSize,
+                targetAspectRatio: targetAspectRatio,
+                targetFrame: nil
+            )
+        }
+
+        try Task.checkCancellation()
+        try await CaptureService.shared.saveCapture(
+            tempURL: path,
+            programName: programName,
+            serviceName: serviceName,
+            playerID: id,
+            caption: capturedCaption,
+            broadcastTime: broadcastTime,
+            overlayImage: overlayImage,
+            overlayPluginManifestIDs: overlayManifestIDs,
+            dataBroadcastOverlayImage: dataBroadcastOverlayImage,
+            dataBroadcastLayout: dataBroadcastLayout
+        )
+    }
+
+    private func takeKirinoCapture(engine: PlaybackSession) {
+        guard kirinoCaptureTask == nil else { return }
+        let includeCaptions = CaptureService.shared.shouldCompositeCaptions
+        let imageSettings = CaptureService.shared.imageSettings
+        let sdrVideo: ImageEncoding =
+            switch imageSettings.sdrFormat {
+            case .heif: .heif(quality: 0.95)
+            case .jpeg: .jpeg(quality: 0.95)
+            }
+        let hdrVideo: HDRVideoImage =
+            switch imageSettings.hdrFormat {
+            case .hdrHEIF: .preserve(.heif(quality: 0.95))
+            case .sdrHEIF: .sdr(.heif(quality: 0.95))
+            case .sdrJPEG: .sdr(.jpeg(quality: 0.95))
+            }
+        let playable = currentPlayable
+        let capturedCaption = caption
+        let capturedAt = Date()
+        let recordingPosition = kirinoInputIsFinite ? kirinoPosition : nil
+        let compositeDataBroadcast =
+            CaptureService.shared.shouldCompositeDataBroadcast && bmlContentVisible
+        let overlayManifestIDs =
+            CaptureService.shared.shouldCompositePluginOverlay
+            ? visibleOverlayPlugins.map(\.manifestID) : []
+        kirinoCaptureTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { kirinoCaptureTask = nil }
+            do {
+                let snapshot = try await engine.captureImage(
+                    .init(
+                        includeCaptions: includeCaptions,
+                        sdrVideo: sdrVideo,
+                        hdrVideo: hdrVideo))
+                try Task.checkCancellation()
+                guard kirinoEngine === engine else { return }
+                let broadcastTime =
+                    recordingPosition.flatMap {
+                        KirinoCaptureTime.broadcastDate(
+                            for: snapshot.metadata.identity, position: $0,
+                            fallbackStart: playable?.initialNetworkTime)
+                    } ?? capturedAt
+                guard let data = snapshot.encodedData, let encoding = snapshot.encoding else {
+                    throw ImageCaptureFailure.encodingFailed
+                }
+                let fileExtension =
+                    switch encoding {
+                    case .jpeg: "jpg"
+                    case .heif: "heic"
+                    case .png: "png"
+                    }
+                let path = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString)
+                    .appendingPathExtension(fileExtension)
+                defer { try? FileManager.default.removeItem(at: path) }
+                try data.write(to: path, options: .atomic)
+                try Task.checkCancellation()
+                guard kirinoEngine === engine else { return }
+                try await saveCapturedImage(
+                    at: path, programName: playable?.title, serviceName: playable?.serviceName,
+                    capturedCaption: capturedCaption, broadcastTime: broadcastTime,
+                    compositeDataBroadcast: compositeDataBroadcast,
+                    overlayManifestIDs: overlayManifestIDs)
+            } catch {
+                if !Task.isCancelled {
+                    logger.error("Kirino capture failed: \(error)")
+                }
+            }
+        }
+    }
+
     nonisolated private static func captureImageSize(at url: URL) -> CGSize? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
             let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
@@ -2198,7 +3850,12 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     func toggleRecording() {
-        guard let player, isPlaying else { return }
+        guard canToggleRecording else { return }
+        if selectedKirinoForSession {
+            if isRecording { _ = finishNativeRecording() } else { startNativeRecording() }
+            return
+        }
+        guard let player else { return }
         if isRecording {
             player.stopRecording()
         } else {
@@ -2217,6 +3874,128 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         toggleRecording()
     }
 
+    private func startNativeRecording() {
+        guard let engine = kirinoEngine, let session = kirinoLiveSession?.dvr,
+            nativeRecordingTask == nil
+        else { return }
+        let recordingID = UUID()
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kiririn-\(recordingID.uuidString)")
+        let metadata = LiveRecordingMetadata(
+            playable: currentPlayable, received: kirinoProgramPresentation.received?.present,
+            usesBufferedPlayback: usesBufferedPlayback, caption: caption)
+        nativeRecordingID = recordingID
+        recordingErrorMessage = nil
+        isRecordingTransitioning = true
+        let startTask = Task<TSWriteJob?, Never> {
+            do {
+                let job = try await session.record(from: .liveEdge, to: tempURL)
+                if kirinoEngine === engine, nativeRecordingID == recordingID,
+                    nativeRecordingFinishTask == nil
+                {
+                    isRecording = true
+                    isRecordingTransitioning = false
+                }
+                return job
+            } catch {
+                logger.error("Kirino recording start failed: \(String(reflecting: error))")
+                guard kirinoEngine === engine, nativeRecordingID == recordingID,
+                    !Task.isCancelled
+                else { return nil }
+                recordingErrorMessage = PlayerDVRErrorPresentation.message(for: error)
+                await kirinoDVR?.refreshStatus()
+                return nil
+            }
+        }
+        nativeRecordingStartTask = startTask
+        nativeRecordingTask = Task {
+            defer {
+                if nativeRecordingID == recordingID {
+                    nativeRecordingID = nil
+                    nativeRecordingStartTask = nil
+                    nativeRecordingTask = nil
+                    nativeRecordingFinishTask = nil
+                    isRecording = false
+                    isRecordingTransitioning = false
+                }
+            }
+            guard let job = await startTask.value else { return }
+            let result = await job.result()
+            isRecordingTransitioning = true
+            isRecording = false
+            let succeeded =
+                (result.end == .finished || result.end == .completed
+                    || result.end == .inputEnded)
+                && result.completePacketBytes > 0 && result.unsavedAcceptedBytes == 0
+                && result.ioErrno == 0 && result.flushErrno == 0
+                && result.closeErrno == 0 && result.syncErrno == 0
+                && result.flushCompleted && result.closeCompleted
+            if !succeeded {
+                logger.error(
+                    "Kirino recording ended: end=\(result.end.rawValue), bytes=\(result.completePacketBytes), unsaved=\(result.unsavedAcceptedBytes), io=\(result.ioErrno), flush=\(result.flushErrno), close=\(result.closeErrno), sync=\(result.syncErrno), partial=\(result.partialFile)"
+                )
+                recordingErrorMessage = "録画が正常に完了しませんでした。保存できたデータがある場合は録画履歴に残します。"
+            }
+            guard result.destinationCreated else { return }
+            if result.fileSize == 0 {
+                try? FileManager.default.removeItem(at: tempURL)
+                return
+            }
+            guard result.closeCompleted, result.completePacketBytes > 0 else {
+                recordingErrorMessage = "録画ファイルを保存できませんでした。一時ファイルは\(tempURL.path)に残っています。"
+                return
+            }
+            do {
+                try await CaptureService.shared.saveRecording(
+                    tempURL: tempURL, savedOriginalTLV: result.savedOriginalTLV,
+                    programName: metadata.programName, serviceName: metadata.serviceName,
+                    caption: metadata.caption, broadcastTime: metadata.broadcastTime)
+            } catch {
+                logger.error("Kirino recording save failed: \(error)")
+                recordingErrorMessage = "録画の保存に失敗しました。一時ファイルは\(tempURL.path)に残っています。"
+            }
+        }
+    }
+
+    private func finishNativeRecording() -> Task<Void, Never>? {
+        if let nativeRecordingFinishTask { return nativeRecordingFinishTask }
+        guard let completion = nativeRecordingTask, let start = nativeRecordingStartTask else {
+            return nil
+        }
+        let recordingID = nativeRecordingID
+        isRecordingTransitioning = true
+        let finishTask = PendingRecordingSaves.shared.start { [self] in
+            if let job = await start.value {
+                do {
+                    try await job.finish()
+                } catch {
+                    logger.error("Kirino recording finish failed: \(String(reflecting: error))")
+                    if nativeRecordingID == recordingID {
+                        recordingErrorMessage = PlayerDVRErrorPresentation.message(for: error)
+                    }
+                    await job.cancel()
+                }
+            }
+            await completion.value
+        }
+        nativeRecordingFinishTask = finishTask
+        return finishTask
+    }
+
+    private static func stopKirinoPlaybackEngine(_ engine: PlaybackSession) async {
+        await engine.stop()
+        releasePlaybackAudioSession(owner: engine)
+    }
+
+    private static func releasePlaybackAudioSession(owner: AnyObject) {
+        do {
+            try PlaybackAudioSessionCoordinator.shared.release(owner: owner)
+        } catch {
+            Logger(label: "PlayerState").error(
+                "Playback audio session deactivation failed: \(error)")
+        }
+    }
+
     private func makePlayer() -> VLCMediaPlayer {
         var options = Self.mediaPlayerOptions
         if let hrtfPath = VLCKitAssets.resolveSofaPath() {
@@ -2228,6 +4007,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         }
 
         let player = VLCMediaPlayer(options: options)
+        PlaybackAudioSessionCoordinator.shared.retain(owner: player)
         player.delegate = self
         player.audio?.volume = Int32(volume.rounded())
         player.audio?.isMuted = isMuted
@@ -2238,7 +4018,17 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private func applyAudioOutput() {
         player?.audio?.volume = Int32(volume.rounded())
         player?.audio?.isMuted = isMuted
+        applyKirinoAudioOutput()
         dataBroadcastSession?.setAudioOutput(volume: volume, isMuted: isMuted)
+    }
+
+    private func applyKirinoAudioOutput() {
+        let outputVolume = volume / 100
+        enqueueKirinoCommand(operation: "音量・ミュート変更", allowsDuringDVRTransition: true) {
+            [isMuted] engine in
+            try await engine.setVolume(outputVolume)
+            await engine.setMuted(isMuted)
+        }
     }
 
     private func applyAudioStereoMode() {
@@ -2271,7 +4061,34 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         }
     }
 
+    private func recordKirinoError(
+        _ message: String, operation: String, engine: PlaybackSession,
+        captureObservation: Bool = true
+    ) {
+        let failed = kirinoPlaybackState == .failed
+        let context = PlayerPlaybackErrorDetails(
+            rawError: message, operation: operation,
+            diagnostic: failed ? playbackErrorContext?.diagnostic : nil,
+            failure: failed ? playbackErrorContext?.failure : nil)
+        playbackErrorMessage = message
+        playbackErrorContext = context
+        guard captureObservation else { return }
+        Task { @MainActor [weak self, weak engine] in
+            guard let engine else { return }
+            let observation = await engine.observation()
+            let report = failed ? await engine.failureReport : nil
+            guard let self, self.kirinoEngine === engine,
+                self.playbackErrorContext?.id == context.id
+            else { return }
+            self.playbackErrorContext?.observation = observation
+            if let report, self.playbackErrorContext?.failure == nil {
+                self.playbackErrorContext?.failure = report
+            }
+        }
+    }
+
     private func clearPlaybackError() {
+        playbackErrorContext = nil
         if playbackErrorMessage != nil {
             playbackErrorMessage = nil
         }
@@ -2337,7 +4154,7 @@ extension PlayerState {
         // VLCLibrary.currentErrorMessage is thread-local and must be read on the callback thread.
         let errorMessageOnCallbackThread = (state == .error) ? VLCLibrary.currentErrorMessage : nil
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession else { return }
             // @Observable は同値でも代入のたびに通知するため、値が変わるときだけ書き込む。
             // （.buffering はライブ視聴中に高頻度で発火する）
             switch state {
@@ -2382,7 +4199,7 @@ extension PlayerState {
 
     nonisolated func mediaPlayerTimeChanged(_ notification: Notification) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession else { return }
             guard let player = player else { return }
             logger.debug(
                 "playback time changed: position=\(player.position), bytePosition=\(player.bytePosition), time=\(player.time.intValue), duration=\(currentPlayable?.length ?? -1)"
@@ -2428,7 +4245,7 @@ extension PlayerState {
 
     nonisolated func mediaPlayerTrackAdded(_ trackId: String, with trackType: VLCMedia.TrackType) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession else { return }
             if trackType == .audio {
                 refreshAudioTrackState()
             } else if trackType == .video {
@@ -2443,7 +4260,7 @@ extension PlayerState {
     nonisolated func mediaPlayerTrackRemoved(_ trackId: String, with trackType: VLCMedia.TrackType)
     {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession else { return }
             if trackType == .audio {
                 refreshAudioTrackState()
             } else if trackType == .video {
@@ -2458,7 +4275,7 @@ extension PlayerState {
     nonisolated func mediaPlayerTrackUpdated(_ trackId: String, with trackType: VLCMedia.TrackType)
     {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession else { return }
             if trackType == .text {
                 refreshSubtitleTrack()
                 applySubtitleSelection()
@@ -2474,7 +4291,7 @@ extension PlayerState {
         unselectedId: String
     ) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession else { return }
             if trackType == .audio {
                 selectedAudioTrackID = selectedId
                 refreshAudioTrackState()
@@ -2495,7 +4312,7 @@ extension PlayerState {
     nonisolated func mediaPlayerLengthChanged(_ length: Int64) {
         logger.debug("media player length changed: length=\(length)")
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession else { return }
             if length > 0 {
                 currentPlayable?.length = Double(length) / 1000.0
                 requestPlaybackRestoreIfPossible(trigger: "length.changed")
@@ -2542,7 +4359,7 @@ extension PlayerState {
 
     nonisolated func mediaPlayerStartedRecording(_ player: VLCMediaPlayer) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession, self.player === player else { return }
             isRecording = true
         }
     }
@@ -2563,61 +4380,23 @@ extension PlayerState {
                 ? currentPlayable?.initialNetworkTime?.addingTimeInterval(playbackTime)
                     ?? Date() : Date()
 
-            let captureSize = Self.captureImageSize(at: path)
-            let overlayManifestIDs = pendingOverlayManifestIDs
-            if captureSize == nil,
-                pendingDataBroadcastCapture || !overlayManifestIDs.isEmpty
-            {
-                logger.warning("capture composition skipped: image size unavailable")
+            do {
+                try await saveCapturedImage(
+                    at: path, programName: currentPlayable?.title,
+                    serviceName: currentPlayable?.serviceName, capturedCaption: caption,
+                    broadcastTime: broadcastTime,
+                    compositeDataBroadcast: pendingDataBroadcastCapture,
+                    overlayManifestIDs: pendingOverlayManifestIDs)
+            } catch {
+                logger.error("VLC capture save failed: \(error)")
             }
-
-            var overlayImage: CGImage? = nil
-
-            var dataBroadcastOverlayImage: CGImage?
-            var dataBroadcastLayout: DataBroadcastCaptureLayout? = nil
-            if pendingDataBroadcastCapture,
-                let captureSize,
-                let session = dataBroadcastSession,
-                let layout = session.captureLayout(outputHeight: captureSize.height),
-                let snapshot = await session.takeCaptureSnapshot(layout: layout)
-            {
-                dataBroadcastOverlayImage = snapshot.image
-                dataBroadcastLayout = snapshot.layout
-            }
-
-            if CaptureService.shared.shouldCompositePluginOverlay,
-                !overlayManifestIDs.isEmpty,
-                let captureSize
-            {
-                let targetSize = dataBroadcastLayout?.canvasSize ?? captureSize
-                let targetAspectRatio = Double(targetSize.width / targetSize.height)
-                overlayImage = await PluginOverlaySnapshotRegistry.shared.takeCompositeSnapshot(
-                    for: id,
-                    targetSize: targetSize,
-                    targetAspectRatio: targetAspectRatio,
-                    targetFrame: nil
-                )
-            }
-
-            try? await CaptureService.shared.saveCapture(
-                tempURL: path,
-                programName: currentPlayable?.title,
-                serviceName: currentPlayable?.serviceName,
-                playerID: id,
-                caption: caption,
-                broadcastTime: broadcastTime,
-                overlayImage: overlayImage,
-                overlayPluginManifestIDs: overlayManifestIDs,
-                dataBroadcastOverlayImage: dataBroadcastOverlayImage,
-                dataBroadcastLayout: dataBroadcastLayout
-            )
         }
     }
 
     @objc(mediaPlayer:recordingStoppedAtURL:)
     nonisolated func mediaPlayer(_ player: VLCMediaPlayer, recordingStoppedAtURL url: URL?) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.selectedKirinoForSession, self.player === player else { return }
             isRecording = false
             if let url = url {
                 try? await CaptureService.shared.saveRecording(
@@ -2634,7 +4413,8 @@ extension PlayerState {
     @objc(mediaPlayer:didUpdateAribText:)
     nonisolated func mediaPlayer(_ player: VLCMediaPlayer, didUpdateAribText text: String) {
         Task { @MainActor [weak self] in
-            self?.scheduleCaptionUpdate(text)
+            guard let self, !self.selectedKirinoForSession, self.player === player else { return }
+            self.scheduleCaptionUpdate(text)
         }
     }
 

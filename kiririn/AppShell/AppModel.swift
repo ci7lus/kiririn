@@ -57,6 +57,17 @@ final class AppModel {
         }
     }
 
+    var isCommercialSkipEnabled = PlayerCommercialSkipSettings.isEnabled() {
+        didSet {
+            guard oldValue != isCommercialSkipEnabled else { return }
+            AppEnvironment.defaults.set(
+                isCommercialSkipEnabled, forKey: PlayerCommercialSkipSettings.enabledKey)
+            for state in activePlayerStates {
+                state.setCommercialSkipEnabled(isCommercialSkipEnabled)
+            }
+        }
+    }
+
     var pendingPluginInstallPreviews: [PluginInstallPreview] = []
     var pendingPluginInstallErrorMessage: String?
 
@@ -346,6 +357,7 @@ final class AppModel {
 
     func registerActivePlayerState(_ state: PlayerState) {
         guard !activePlayerStates.contains(where: { $0 === state }) else { return }
+        state.setCommercialSkipEnabled(isCommercialSkipEnabled)
         activePlayerStates.append(state)
         openRequestCoordinator.register(state)
     }

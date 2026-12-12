@@ -141,7 +141,13 @@ extension Notification.Name {
             for state in appModel.activePlayerStates {
                 state.close()
             }
-            return .terminateNow
+            let saves = PendingRecordingSaves.shared
+            guard !saves.isEmpty else { return .terminateNow }
+            Task {
+                await saves.waitForAll()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
         }
     }
 #endif

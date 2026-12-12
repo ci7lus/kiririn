@@ -1,4 +1,5 @@
 import Foundation
+import KirinoPlayer
 import Logging
 import WebKit
 
@@ -13,23 +14,12 @@ struct DataBroadcastCaptureSnapshot {
     let layout: DataBroadcastCaptureLayout
 }
 
-/// Owns everything needed to run データ放送 for one live playback session:
-/// the Mahiron SSE subscription, module fetch scheduling, and the WKWebView
-/// hosting the vendored web-bml bundle. Lifecycle is tied to `PlayerState`
-/// (created in `play()`, torn down in `cleanup()`/on channel change - see
-/// the plan at ~/.claude/plans/mahiron-api-buzzing-pascal.md).
-///
-/// Design: thin-Swift / fat-JS. This class only does transport (SSE bytes,
-/// module manifest/resource GETs) and lifecycle. Mahiron expands each
-/// completed DSM-CC module into logical BML resources server-side (zlib,
-/// multipart entities, Type descriptors), so the only ARIB byte-level parsing
-/// left in kiririn is the PMT section, done in the JS adapter
-/// (web/bml/src/mahiron.ts, pmt.ts) with web-bml/aribts code. The minimal
-/// Mahiron JSON structs here exist only to decide *which* modules to fetch.
+/// 再生セッションのデータ放送表示と入力を管理する。VLCではサーバーのSSEと
+/// 資源取得、KirinoPlayerではBMLまたはARIB HTML5の取得と描画を管理する。
 @MainActor
 @Observable
 final class DataBroadcastSession {
-    private struct LayoutRects {
+    private struct LayoutRects: Equatable {
         let stage: CGRect?
         let video: CGRect?
     }
@@ -53,78 +43,242 @@ final class DataBroadcastSession {
     }
 
     private(set) var status: Status = .idle
-    private(set) var stageRect: CGRect?
-    private(set) var videoRect: CGRect?
+    private let bmlLayout = DataBroadcastLayout(LayoutRects(stage: nil, video: nil))
+    var backgroundColorRGB: UInt32? { mmtHost?.backgroundColorRGB }
+    var hidesVideo: Bool { mmtHost?.isVideoVisible == false }
     /// コンテンツのbody@invisible。文書が提示されるまでは「非提示」が正しい
     /// 初期値なのでtrueから始める(falseで始めると提示直前に一瞬合成される)。
     private(set) var isInvisible = true
     /// 文書がひとつでも提示されたか。BMLエンジン起動前は合成しない。
     private var hasPresentedDocument = false
-    /// dボタンを押したがまだ文書が提示されていない状態(「データ取得中...」用)。
-    private var isAwaitingPresentation = false
+    private(set) var isDocumentReady = false
     /// 実機の「データ取得中...」に相当。コンテンツが待っているモジュール取得が
     /// 保留中のあいだtrue (web-bmlのIndicator.setReceivingStatus由来)。
     private(set) var isReceiving = false
     /// 実機の「通信中...」に相当。通信コンテンツのHTTP GET/POSTが進行中の
     /// あいだtrue (web-bmlのIndicator.setNetworkingGet/PostStatus由来)。
     private(set) var isNetworking = false
-    private(set) var usedKeyGroups: Set<String> = []
+    private var bmlKeyGroups: Set<String> = []
+    var usedKeyGroups: Set<String> {
+        if mmtHost != nil { return ["basic", "data-button", "numeric-tuning"] }
+        return hybridcastHost.webView == nil
+            ? bmlKeyGroups : ["basic", "data-button", "numeric-tuning"]
+    }
     private(set) var inputRequest: InputRequest?
+    private var presentationControl = DataBroadcastPresentationControl()
+    private var dataButtonRequestID: UUID?
+    private var audioOutput: (volume: Float, isMuted: Bool) = (100, false)
     private var receivingClearTask: Task<Void, Never>?
     private var networkingClearTask: Task<Void, Never>?
     private var invisibleUpdateTask: Task<Void, Never>?
+    private var closeResponseTask: Task<Void, Never>?
+    private var loadedPage: UInt64 = 0
+    private var reloadLimit = BMLBrowserReloadLimit()
+    private let bmlWebView: WKWebView
+    var webView: WKWebView { mmtHost?.webView ?? hybridcastHost.webView ?? bmlWebView }
+    var isHybridcastActive: Bool { hybridcastHost.webView != nil }
+    var isInputActive: Bool { isHybridcastActive || status == .active }
 
-    let webView: WKWebView
+    private let hybridcast = HybridcastSession()
+    private let hybridcastHost = HybridcastHTMLHost()
+    private var hybridcastPlayback: HybridcastPlayback?
+    private var hybridcastScope: HybridcastPlayback.Scope?
+    private var hybridcastObservation: Task<Void, Never>?
+    private var hybridcastEvents: Task<Void, Never>?
+    private var resumeBMLAfterHybridcast = false
+    private var returningBML: HybridcastHTMLHost.BMLReturn?
+    private var bmlPageSeed: WKUserScript?
+    private let canUseHybridcast: () -> Bool
+    private var mmtHost: MMTDataBroadcastHost?
+    private var isDVRPlayback = false
+    private var kirinoStartupTask: Task<Void, Never>?
+
+    // プラグインはMMTのWebViewの外にある余白も含めてプレイヤー全体に重なる。
+    var playerSize: CGSize = .zero
+    var displayBounds: CGRect {
+        guard mmtHost != nil, playerSize.width > 0, playerSize.height > 0 else {
+            return webView.bounds
+        }
+        return CGRect(origin: .zero, size: playerSize)
+    }
+    var stageRect: CGRect? {
+        mmtHost?.displayLayout.stageFrame(in: displayBounds) ?? bmlLayout.value.stage
+    }
+    var videoRect: CGRect? {
+        if let mmtHost, let stageRect { return mmtHost.displayLayout.videoFrame(in: stageRect) }
+        return webVideoRect
+    }
+
+    func stageFrame(in surface: CGRect) -> CGRect {
+        mmtHost?.displayLayout.stageFrame(in: surface) ?? surface
+    }
+
+    func videoFrame(in stage: CGRect) -> CGRect {
+        if let mmtHost { return mmtHost.displayLayout.videoFrame(in: stage) }
+        let size = webView.bounds.size
+        guard let rect = webVideoRect, size.width > 0, size.height > 0 else { return stage }
+        let scaleX = stage.width / size.width
+        let scaleY = stage.height / size.height
+        return CGRect(
+            x: stage.minX + rect.minX * scaleX, y: stage.minY + rect.minY * scaleY,
+            width: rect.width * scaleX, height: rect.height * scaleY)
+    }
+
+    private var webVideoRect: CGRect? {
+        hybridcastHost.webView == nil ? bmlLayout.value.video : hybridcastHost.videoRect
+    }
 
     func captureLayout(outputHeight: CGFloat) -> DataBroadcastCaptureLayout? {
-        guard let stageRect, let videoRect else { return nil }
+        guard
+            let stageRect = mmtHost?.webView?.bounds ?? hybridcastHost.webView?.bounds
+                ?? bmlLayout.value.stage
+        else { return nil }
         return DataBroadcastCaptureLayout(
             sourceFrame: stageRect,
-            videoFrame: videoRect,
-            outputHeight: outputHeight
+            videoFrame: mmtHost?.displayLayout.videoFrame(in: stageRect) ?? webVideoRect
+                ?? stageRect,
+            outputHeight: outputHeight,
+            backgroundColorRGB: backgroundColorRGB,
+            hidesVideo: hidesVideo
         )
     }
 
-    /// データ放送面を合成するか。受信機側のゲートは持たず、コンテンツの
-    /// `invisible`だけに従う (TR-B14 第三編 2.1.10.4)。
-    ///
-    /// 「invisible=false」は「データ放送が見えている」とは限らない点に注意:
-    /// 多くの局は選局後、映像を全画面のまま何も描かない透過の待機文書
-    /// (NTVなら/40/0001/tvdata.bml)をinvisible=falseで提示し、dボタンで
-    /// 実体の文書へ遷移する。合成しても見た目は変わらないので、受信機側が
-    /// 「まだ出さない」と抑える必要はない。抑えると押下が状態合わせに消費
-    /// されて、実機なら1回で済むところが3回必要になる(実測)。
-    var isContentVisible: Bool {
+    private var canStartDataBroadcast: Bool {
+        status == .active && isDocumentReady && !isReceiving && !isNetworking
+    }
+
+    var canPressDataButton: Bool {
+        if let mmtHost { return mmtHost.canPressDataButton }
+        if hybridcastHost.webView != nil { return true }
+        switch status {
+        case .idle, .unsupported, .failed:
+            return false
+        case .connecting, .active:
+            return presentationControl.canPressDataButton(
+                isReady: canStartDataBroadcast, isDocumentDisplayable: isBMLDocumentDisplayable)
+        }
+    }
+
+    private var isBMLDocumentDisplayable: Bool {
         hasPresentedDocument && !isInvisible
     }
 
-    /// dボタンを押したが、起動文書がまだ提示されていない状態。選局直後は
-    /// カルーセルの取得待ちでまるごとここに入る(「データ取得中...」を出す)。
+    var isContentVisible: Bool {
+        if let mmtHost { return mmtHost.isVisible }
+        return hybridcastHost.webView != nil
+            || (isBMLDocumentDisplayable && !presentationControl.isHiddenByUser)
+    }
+
     var isPresentationPending: Bool {
+        if let mmtHost { return mmtHost.isPresentationPending }
+        guard presentationControl.isAwaitingPresentation else { return false }
         switch status {
         case .unsupported, .failed:
             return false
         case .idle, .connecting, .active:
-            return isAwaitingPresentation && !isContentVisible
+            return !isDocumentReady || isReceiving || isNetworking
         }
     }
 
-    /// dボタン押下。TR-B14 第三編 2.1.10.4 / 5.3.1のとおり、BMLエンジン起動後の
-    /// 押下はそのままコンテンツへ渡す。出す/消すはコンテンツの責務 - NTVは
-    /// 待機文書と実体文書の間をlaunchDocumentで往復して実現している。
-    /// 起動文書がまだ提示されていない場合はJS側が保留し、提示され次第渡す。
     func pressDataButton() {
-        if !hasPresentedDocument {
-            isAwaitingPresentation = true
+        if let mmtHost {
+            mmtHost.pressDataButton()
+            return
         }
-        logger.info("BML data button pressed (presented=\(hasPresentedDocument))")
-        post(#"{"type":"dataButton"}"#)
+        if hybridcastHost.webView != nil {
+            hybridcastHost.dismiss()
+            return
+        }
+        guard canPressDataButton else { return }
+        let action = presentationControl.pressDataButton(
+            isReady: canStartDataBroadcast, isDocumentDisplayable: isBMLDocumentDisplayable)
+        switch action {
+        case .sendDataButton:
+            logger.info("BML data button pressed (presented=\(hasPresentedDocument))")
+            refreshAudioOutput()
+            sendDataButton()
+        case .sendCloseKey:
+            logger.info("BML data button sent to close the content")
+            clearHybridcast()
+            sendCloseKey()
+        case .hide:
+            clearHybridcast()
+            hideLocally()
+        case .restore:
+            refreshAudioOutput()
+            logger.info("BML retained display restored")
+        case nil:
+            break
+        }
+    }
+
+    private func hideLocally() {
+        if let request = inputRequest {
+            cancelInput(requestId: request.id)
+        }
+        refreshAudioOutput()
+        logger.info("BML display hidden locally")
+    }
+
+    private func sendDataButton() {
+        deliverDataButton { [weak self] accepted in
+            guard let self else { return }
+            self.presentationControl.finishActivation(accepted: accepted)
+            self.refreshAudioOutput()
+        }
+    }
+
+    /// 閉じる操作はコンテンツへ渡し、文書が反応しないときだけ受信機側で隠す。
+    private func sendCloseKey() {
+        closeResponseTask?.cancel()
+        deliverDataButton { [weak self] accepted in
+            guard let self else { return }
+            guard accepted else {
+                self.finishClose(contentResponded: false)
+                return
+            }
+            self.closeResponseTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                self?.finishClose(contentResponded: false)
+            }
+        }
+    }
+
+    private func finishClose(contentResponded: Bool) {
+        closeResponseTask?.cancel()
+        closeResponseTask = nil
+        let wasHidden = presentationControl.isHiddenByUser
+        presentationControl.finishClose(contentResponded: contentResponded)
+        if !wasHidden && presentationControl.isHiddenByUser {
+            hideLocally()
+        }
+    }
+
+    private func deliverDataButton(_ completion: @escaping @MainActor (Bool) -> Void) {
+        let requestID = UUID()
+        dataButtonRequestID = requestID
+        bmlWebView.evaluateJavaScript(#"window.kiririnBML.onNativeMessage({"type":"dataButton"})"#)
+        {
+            [weak self] value, error in
+            let accepted = error == nil && (value as? Bool) == true
+            let errorMessage = error.map { String(describing: $0) }
+            Task { @MainActor [weak self] in
+                guard let self, self.dataButtonRequestID == requestID else { return }
+                self.dataButtonRequestID = nil
+                completion(accepted)
+                self.logger.debug("BML data button accepted: \(accepted)")
+                if let errorMessage {
+                    self.logger.warning("BML data button delivery failed: \(errorMessage)")
+                }
+            }
+        }
     }
 
     func takeCaptureSnapshot(layout: DataBroadcastCaptureLayout) async
         -> DataBroadcastCaptureSnapshot?
     {
-        await withCheckedContinuation { continuation in
+        let image: CGImage? = await withCheckedContinuation { continuation in
             let configuration = WKSnapshotConfiguration()
             configuration.rect = layout.sourceFrame
             webView.takeSnapshot(with: configuration) { image, _ in
@@ -133,16 +287,24 @@ final class DataBroadcastSession {
                 #else
                     let cgImage = image?.cgImage
                 #endif
-                continuation.resume(
-                    returning: cgImage.map {
-                        DataBroadcastCaptureSnapshot(image: $0, layout: layout)
-                    })
+                continuation.resume(returning: cgImage)
             }
         }
+        guard let image,
+            await Task.detached(
+                priority: .userInitiated,
+                operation: { CaptureService.hasVisibleContent(in: image) }
+            ).value
+        else { return nil }
+
+        return DataBroadcastCaptureSnapshot(image: image, layout: layout)
     }
 
-    private let endpoint: DataBroadcastEndpoint
-    private let postalCode: String?
+    private let endpoint: DataBroadcastEndpoint?
+    private var kirinoSource: KirinoDataBroadcastSource?
+    /// Completes when the previous source has disabled its broadcast request.
+    private var kirinoRelease: Task<Void, Never>?
+    private let allowsBMLInternetAccess: Bool
     private let programInfoProvider: () -> BMLProgramInfoPayload?
     private let tuneHandler: (BMLTuneRequest) -> Void
     private let audioStreamHandler: (BMLAudioStreamRequest) -> Void
@@ -216,30 +378,179 @@ final class DataBroadcastSession {
     private let scriptMessageProxy: LeakAversionBMLMessageHandler
 
     init(
-        endpoint: DataBroadcastEndpoint, postalCode: String?,
+        endpoint: DataBroadcastEndpoint? = nil,
+        canUseHybridcast: @escaping () -> Bool = { false },
         programInfoProvider: @escaping () -> BMLProgramInfoPayload?,
         tuneHandler: @escaping (BMLTuneRequest) -> Void,
         audioStreamHandler: @escaping (BMLAudioStreamRequest) -> Void
     ) {
+        let allowsBMLInternetAccess = DataBroadcastSettings.internetAccessEnabled()
         self.endpoint = endpoint
-        self.postalCode = DataBroadcastSettings.validatedPostalCode(postalCode)
+        self.allowsBMLInternetAccess = allowsBMLInternetAccess
+        self.canUseHybridcast = canUseHybridcast
         self.programInfoProvider = programInfoProvider
         self.tuneHandler = tuneHandler
         self.audioStreamHandler = audioStreamHandler
         let proxy = LeakAversionBMLMessageHandler()
+        let hybridcastProxy = HybridcastBMLMessageHandler()
         self.scriptMessageProxy = proxy
-        self.webView = Self.makeWebView(
-            messageHandler: proxy,
-            allowsInternetAccess: DataBroadcastSettings.internetAccessEnabled())
+        self.bmlWebView = Self.makeWebView(
+            messageHandler: proxy, hybridcastHandler: hybridcastProxy,
+            allowsInternetAccess: allowsBMLInternetAccess)
         proxy.session = self
+        hybridcastProxy.session = self
+        hybridcastHost.onClose = { [weak self] returning in
+            self?.closeHybridcast(returning: returning)
+        }
+        hybridcastHost.onReceiverDocumentChange = { [weak self] receipt in
+            self?.observeHybridcastEvents(receipt: receipt)
+        }
+        bmlWebView.navigationDelegate = proxy
         loadContent()
     }
 
     // MARK: - Lifecycle
 
+    private var fallbackKirinoAccess: PlaybackSession?
+
+    func setDVRPlayback(_ enabled: Bool, access: PlaybackSession) {
+        guard isDVRPlayback != enabled else { return }
+        isDVRPlayback = enabled
+        if enabled {
+            mmtHost?.stop()
+        } else {
+            mmtHost?.start(access, recording: false)
+        }
+    }
+
+    func startKirino(_ access: PlaybackSession) {
+        kirinoStartupTask?.cancel()
+        kirinoStartupTask = Task { [weak self] in
+            let input = await access.inputInformation()
+            guard let self, !Task.isCancelled else { return }
+            self.logger.info(
+                "Kirino data broadcast input: state=\(input.state) format=\(String(describing: input.format?.inner))"
+            )
+            if input.format?.inner == .mmt {
+                guard self.mmtHost == nil else { return }
+                self.kirinoStartupTask = nil
+                self.stopInput(detachWebBridge: false)
+                let host = MMTDataBroadcastHost()
+                self.mmtHost = host
+                self.started = true
+                host.programInfoProvider = self.programInfoProvider
+                host.onStatus = { [weak self, weak host] status in
+                    guard let self, self.mmtHost === host else { return }
+                    self.status = status
+                    self.isDocumentReady = host?.isReady == true
+                }
+                if !self.isDVRPlayback {
+                    host.start(access, recording: input.capabilities?.finite == true)
+                }
+            } else {
+                self.startKirinoBML(access)
+            }
+        }
+    }
+
+    private func startKirinoBML(_ access: PlaybackSession) {
+        attachHybridcast(access)
+        if endpoint != nil {
+            fallbackKirinoAccess = access
+            if status == .unsupported {
+                startKirinoFallback()
+            } else if case .failed = status {
+                startKirinoFallback()
+            } else {
+                startIfIdle()
+            }
+            return
+        }
+        startKirinoInput(access)
+    }
+
+    private func startKirinoFallback() {
+        guard let access = fallbackKirinoAccess else { return }
+        let returning = returningBML
+        fallbackKirinoAccess = nil
+        stopInput(detachWebBridge: false)
+        returningBML = returning
+        resumeBMLAfterHybridcast = returning != nil
+        resetKirinoContent()
+        logger.info("Mahiron BML stream unavailable; switching to KirinoPlayer input")
+        attachHybridcast(access)
+        startKirinoInput(access)
+    }
+
+    private func startKirinoInput(_ access: PlaybackSession) {
+        guard !started else { return }
+        started = true
+        status = .connecting
+        presentationControl.awaitInitialProfile()
+        refreshAudioOutput()
+        sendProgramInfo(asInit: true)
+        kirinoSource = KirinoDataBroadcastSource(
+            access: access,
+            send: { [weak self] message in
+                self?.post(#"{"type":"broadcast","message":\#(message)}"#)
+            },
+            reset: { [weak self] in self?.resetKirinoContent() },
+            setAvailable: { [weak self] state in
+                guard let self else { return }
+                let status: Status
+                switch state {
+                case .available: status = .active
+                case .absent, .unsupported: status = .unsupported
+                case .limited: status = .failed("データ放送の読み込み上限に達しました")
+                default: status = .connecting
+                }
+                if self.status != status {
+                    self.logger.info(
+                        "BML availability: \(state) status=\(self.status) -> \(status) presented=\(self.hasPresentedDocument)"
+                    )
+                    self.status = status
+                }
+                self.resumeBMLIfReady()
+            },
+            setInitialProfile: { [weak self] isOneSeg in
+                guard let self, self.presentationControl.mode == .awaitingProfile else { return }
+                self.presentationControl.resolveInitialProfile(isOneSeg: isOneSeg)
+                self.refreshAudioOutput()
+            },
+            isReady: { [weak self] in self?.isReady == true }, after: kirinoRelease)
+        kirinoSource?.start()
+    }
+
+    private func resetKirinoContent() {
+        receivingClearTask?.cancel()
+        receivingClearTask = nil
+        networkingClearTask?.cancel()
+        networkingClearTask = nil
+        invisibleUpdateTask?.cancel()
+        invisibleUpdateTask = nil
+        closeResponseTask?.cancel()
+        closeResponseTask = nil
+        isReceiving = false
+        isNetworking = false
+        pendingMessages.removeAll()
+        isReady = false
+        isInvisible = true
+        hasPresentedDocument = false
+        isDocumentReady = false
+        dataButtonRequestID = nil
+        presentationControl.reset()
+        presentationControl.awaitInitialProfile()
+        refreshAudioOutput()
+        bmlKeyGroups.removeAll()
+        inputRequest = nil
+        loadContent()
+        sendProgramInfo(asInit: true)
+    }
+
     /// Starts the SSE subscription if not already started. Idempotent -
     /// callers don't need to track whether they've already called this.
     func startIfIdle() {
+        guard endpoint != nil else { return }
         guard !started else { return }
         lifecycleID = UUID()
         started = true
@@ -252,6 +563,22 @@ final class DataBroadcastSession {
     }
 
     func stop() {
+        stopInput(detachWebBridge: true)
+    }
+
+    private func stopInput(detachWebBridge: Bool) {
+        kirinoStartupTask?.cancel()
+        kirinoStartupTask = nil
+        mmtHost?.stop()
+        mmtHost = nil
+        clearHybridcast(resetPage: true)
+        kirinoRelease = hybridcastPlayback?.stop(after: kirinoRelease) ?? kirinoRelease
+        hybridcastPlayback = nil
+        resumeBMLAfterHybridcast = false
+        returningBML = nil
+        fallbackKirinoAccess = nil
+        if let kirinoSource { kirinoRelease = kirinoSource.stop() }
+        kirinoSource = nil
         lifecycleID = UUID()
         started = false
         stateFetchTask?.cancel()
@@ -276,12 +603,15 @@ final class DataBroadcastSession {
         isNetworking = false
         invisibleUpdateTask?.cancel()
         invisibleUpdateTask = nil
-        stageRect = nil
-        videoRect = nil
+        closeResponseTask?.cancel()
+        closeResponseTask = nil
+        bmlLayout.reset(to: LayoutRects(stage: nil, video: nil))
         isInvisible = true
         hasPresentedDocument = false
-        isAwaitingPresentation = false
-        usedKeyGroups.removeAll()
+        isDocumentReady = false
+        dataButtonRequestID = nil
+        presentationControl.reset()
+        bmlKeyGroups.removeAll()
         inputRequest = nil
         consecutiveFailures = 0
         sseClient.cancelAll()
@@ -294,9 +624,13 @@ final class DataBroadcastSession {
         abandonedFetches.removeAll()
         pendingMessages.removeAll(keepingCapacity: false)
         isReady = false
-        webView.stopLoading()
-        scriptMessageProxy.session = nil
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "bml")
+        bmlWebView.stopLoading()
+        if detachWebBridge {
+            scriptMessageProxy.session = nil
+            let controller = bmlWebView.configuration.userContentController
+            controller.removeScriptMessageHandler(forName: "bml")
+            controller.removeScriptMessageHandler(forName: "hybridcastAIT")
+        }
         status = .idle
     }
 
@@ -306,13 +640,23 @@ final class DataBroadcastSession {
     /// re-sending on every program change is what drives its
     /// DataEventChanged-adjacent relaunch behavior for program boundaries.
     func refreshProgramInfo() {
+        if let mmtHost {
+            mmtHost.refreshProgramInfo()
+            return
+        }
         guard started else { return }
         sendProgramInfo(asInit: false)
     }
 
     func setAudioOutput(volume: Float, isMuted: Bool) {
+        audioOutput = (volume, isMuted)
+        refreshAudioOutput()
+    }
+
+    private func refreshAudioOutput() {
+        let isMuted = audioOutput.isMuted || presentationControl.isAudioSuppressed
         post(
-            #"{"type":"audioOutput","volume":\#(volume),"muted":\#(isMuted)}"#
+            #"{"type":"audioOutput","volume":\#(audioOutput.volume),"muted":\#(isMuted)}"#
         )
     }
 
@@ -325,6 +669,7 @@ final class DataBroadcastSession {
     /// SSE `snapshot` event. Best-effort: a 404 (no live session, no cache)
     /// or any transport error just falls back to the SSE-only path.
     private func fetchInitialState(lifecycleID: UUID) {
+        guard let endpoint else { return }
         stateFetchTask?.cancel()
         var request = URLRequest(url: endpoint.stateURL)
         for (field, value) in endpoint.headers {
@@ -366,6 +711,7 @@ final class DataBroadcastSession {
     // MARK: - SSE
 
     private func connectSSE(lifecycleID: UUID) {
+        guard let endpoint else { return }
         sseTask?.cancel()
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -395,6 +741,7 @@ final class DataBroadcastSession {
                         "data-broadcast stream ended without any events (server may not support it)"
                     )
                     self.status = .unsupported
+                    self.startKirinoFallback()
                 } else {
                     self.maybeReconnect(reason: "stream ended", lifecycleID: lifecycleID)
                 }
@@ -404,6 +751,7 @@ final class DataBroadcastSession {
                 guard let self, self.started, self.lifecycleID == lifecycleID else { return }
                 logger.info("data-broadcast events not supported (404)")
                 self.status = .unsupported
+                self.startKirinoFallback()
             } catch {
                 guard let self, self.started, self.lifecycleID == lifecycleID else { return }
                 logger.warning("data-broadcast SSE error: \(error)")
@@ -422,6 +770,7 @@ final class DataBroadcastSession {
         let maxAttempts = 10
         guard consecutiveFailures <= maxAttempts else {
             status = .failed(reason)
+            startKirinoFallback()
             return
         }
         let delay = min(pow(2.0, Double(consecutiveFailures)), 60.0)
@@ -645,6 +994,7 @@ final class DataBroadcastSession {
     /// Mahiron serves both under the module's immutable version URL, so the
     /// bytes are content-addressed and safely cacheable by URLSession.
     private func fetchModuleFiles(_ request: FetchRequest) async throws -> [BMLModuleFile] {
+        guard let endpoint else { throw ModuleFetchFailure.permanent("SSE endpoint unavailable") }
         let headers = endpoint.headers
         let manifestData = try await Self.fetchDataBypassingCache(
             from: endpoint.moduleVersionURL(
@@ -791,9 +1141,11 @@ final class DataBroadcastSession {
 
     private func sendProgramInfo(asInit: Bool) {
         let payload = programInfoProvider()
+        hybridcastHost.updateProgram(payload)
         let programInfoJSON = payload.flatMap { try? Self.jsonText(for: $0) } ?? "null"
         if asInit {
-            let postalCodeJSON = postalCode.map(Self.jsonEscapedString) ?? "null"
+            let postalCodeJSON =
+                DataBroadcastSettings.postalCode().map(Self.jsonEscapedString) ?? "null"
             post(
                 #"{"type":"init","programInfo":\#(programInfoJSON),"postalCode":\#(postalCodeJSON)}"#
             )
@@ -826,7 +1178,24 @@ final class DataBroadcastSession {
 
     /// Sends an ARIB key event (see AribKeyCode in
     /// web-bml/client/content.ts) to the BML browser.
+    func acceptsKey(_ key: ARIBRemoteKey) -> Bool {
+        if let mmtHost { return mmtHost.acceptsKey(key) }
+        return hybridcastHost.webView == nil || hybridcastHost.acceptsKey(key)
+    }
+
     func sendKey(down: Bool, aribKeyCode: Int) {
+        if let mmtHost {
+            mmtHost.sendKey(down: down, aribKeyCode: aribKeyCode)
+            return
+        }
+        if hybridcastHost.webView != nil {
+            guard canUseHybridcast(), DataBroadcastSettings.internetAccessEnabled() else {
+                invalidateHybridcastPlayback()
+                return
+            }
+            hybridcastHost.sendKey(down: down, aribKeyCode: aribKeyCode)
+            return
+        }
         post(#"{"type":"key","action":"\#(down ? "down" : "up")","aribKeyCode":\#(aribKeyCode)}"#)
     }
 
@@ -845,6 +1214,7 @@ final class DataBroadcastSession {
     }
 
     private func post(_ json: String) {
+        guard hybridcastHost.webView == nil else { return }
         guard isReady else {
             pendingMessages.append(json)
             return
@@ -861,7 +1231,7 @@ final class DataBroadcastSession {
     }
 
     private func evaluate(_ json: String) {
-        webView.evaluateJavaScript("window.kiririnBML.onNativeMessage(\(json))") {
+        bmlWebView.evaluateJavaScript("window.kiririnBML.onNativeMessage(\(json))") {
             [weak self] _, error in
             if let error {
                 self?.logger.warning(
@@ -880,15 +1250,264 @@ final class DataBroadcastSession {
         return String(decoding: data, as: UTF8.self)
     }
 
+    private func attachHybridcast(_ access: PlaybackSession) {
+        guard hybridcastPlayback?.access !== access else { return }
+        if let previous = hybridcastPlayback {
+            clearHybridcast()
+            kirinoRelease = previous.stop(after: kirinoRelease)
+            hybridcastPlayback = nil
+        }
+        guard let program = programInfoProvider(),
+            let onid = program.originalNetworkId.flatMap(UInt16.init(exactly:)),
+            let sid = program.serviceId.flatMap(UInt16.init(exactly:)),
+            (0x7880...0x7fe8).contains(onid)
+        else { return }
+        let transport = program.transportStreamId.flatMap(UInt16.init(exactly:))
+        hybridcastPlayback = HybridcastPlayback(
+            access: access, service: .init(network: onid, transport: transport, id: sid),
+            canPlay: { [weak self] in
+                self?.canUseHybridcast() == true && DataBroadcastSettings.internetAccessEnabled()
+            },
+            existingCollector: { [weak self] in self?.kirinoSource != nil }, after: kirinoRelease)
+        if isReady { postHybridcastAvailability() }
+    }
+
+    private func postHybridcastAvailability() {
+        let enabled =
+            HybridcastHTMLHost.supportsPhaseZero && hybridcastPlayback != nil && canUseHybridcast()
+            && DataBroadcastSettings.internetAccessEnabled()
+        evaluate(#"{"type":"hybridcastAvailability","enabled":\#(enabled)}"#)
+    }
+
+    fileprivate func handleHybridcastMessage(_ body: [String: Any], pageURL: URL?) async -> Any {
+        guard let pageURL, pageURL.scheme == BMLURLSchemeHandler.contentURL?.scheme,
+            pageURL.host == BMLURLSchemeHandler.contentURL?.host,
+            pageURL.path == BMLURLSchemeHandler.contentURL?.path,
+            BMLPageIdentity.page(of: pageURL) == loadedPage,
+            let document = body["document"] as? UInt64, document > 0,
+            let operation = body["operation"] as? String,
+            hybridcastHost.webView == nil
+        else { return NSNull() }
+        if operation == "document" {
+            hybridcast.beginDocument(document)
+            return 1
+        }
+        let page = loadedPage
+        guard hybridcast.accepts(document: document),
+            let uri = body["uri"] as? String, let reference = HybridcastAITReference(uri),
+            let playback = hybridcastPlayback, let scope = await playback.scope(),
+            page == loadedPage, hybridcast.accepts(document: document),
+            hybridcastPlayback === playback, hybridcastHost.webView == nil
+        else { return NSNull() }
+        if hybridcastScope != scope {
+            hybridcast.invalidate()
+            hybridcastScope = scope
+        }
+        let load: HybridcastSession.Load = { try await playback.load(reference, in: scope) }
+        switch operation {
+        case "prefetch":
+            return hybridcast.prefetch(document: document, uri: uri, load: load).bridgeValue
+        case "query":
+            return hybridcast.query(document: document, uri: uri).bridgeValue
+        case "launch":
+            guard !presentationControl.isHiddenByUser,
+                presentationControl.mode != .awaitingCloseResponse,
+                let organization = body["organization"] as? String,
+                let application = body["application"] as? String
+            else { return NSNull() }
+            let reply = await hybridcast.launch(
+                document: document, organization: organization, application: application,
+                load: load,
+                present: { [weak self, playback] application, validate in
+                    let storage = await playback.receiverStorage(in: scope)
+                    guard let self, await playback.scope() == scope, await validate() else {
+                        return false
+                    }
+                    let receiver = HybridcastReceiverSnapshot(
+                        originalNetworkID: playback.service.network,
+                        transportStreamID: scope.transportID,
+                        serviceID: playback.service.id, program: self.programInfoProvider(),
+                        greg: HybridcastReceiverSnapshot.registers(from: body["greg"]),
+                        storage: storage)
+                    return await self.hybridcastHost.present(
+                        application, frame: self.bmlWebView.bounds, receiver: receiver,
+                        validate: validate,
+                        isCurrent: { [weak playback] in await playback?.scope() == scope })
+                })
+            if reply.number == 1, let view = hybridcastHost.webView {
+                if let request = inputRequest { cancelInput(requestId: request.id) }
+                watchHybridcast(playback, scope: scope, view: view)
+            }
+            return reply.bridgeValue
+        default:
+            return NSNull()
+        }
+    }
+
+    private func observeHybridcastEvents(receipt: UUID?) {
+        hybridcastEvents?.cancel()
+        hybridcastEvents = nil
+        guard let receipt, let playback = hybridcastPlayback, let scope = hybridcastScope else {
+            return
+        }
+        hybridcastEvents = Task { @MainActor [weak self] in
+            let delivery:
+                (subscription: BroadcastEventSubscription, baseline: BroadcastPresentationBaseline)
+            do {
+                delivery = try await playback.broadcastEvents(in: scope)
+            } catch {
+                return
+            }
+            events: for await update in delivery.subscription.updates {
+                guard !Task.isCancelled, await playback.scope() == scope, let self else { break }
+                switch update {
+                case .events(let values):
+                    for presented in values {
+                        let event = presented.event
+                        guard event.observation == scope.acquisition,
+                            event.service == scope.service,
+                            presented.presentationEpoch == delivery.baseline.presentationEpoch,
+                            presented.subscriptionEpoch == delivery.baseline.subscriptionEpoch,
+                            event.sequence >= delivery.baseline.cursor.nextSequence,
+                            event.npt == nil
+                        else { continue }
+                        self.hybridcastHost.deliverGeneralEvent(
+                            receipt: receipt, componentTag: event.componentTag,
+                            groupID: event.groupID,
+                            messageID: event.messageID, privateData: event.privateBytes)
+                    }
+                case .gap:
+                    break events
+                }
+            }
+            await delivery.subscription.cancel()
+            if !Task.isCancelled { self?.hybridcastHost.receiverEventsLost(receipt: receipt) }
+        }
+    }
+
+    private func watchHybridcast(
+        _ playback: HybridcastPlayback, scope: HybridcastPlayback.Scope, view: WKWebView
+    ) {
+        hybridcastObservation?.cancel()
+        hybridcastObservation = Task { @MainActor [weak self, weak view] in
+            guard
+                let observation = try? await playback.access.observeInformation([.input, .progress])
+            else {
+                if let self, let view, self.hybridcastHost.webView === view {
+                    self.closeHybridcast()
+                }
+                return
+            }
+            do {
+                for try await update in observation {
+                    guard !Task.isCancelled, let self, let view,
+                        self.hybridcastHost.webView === view
+                    else { break }
+                    if update.scope.generation != scope.generation
+                        || update.scope.epoch != scope.epoch
+                        || update.scope.sourceID != scope.acquisition.source
+                        || update.scope.acquisitionEpoch != scope.acquisition.acquisitionEpoch
+                        || !self.canUseHybridcast()
+                        || !DataBroadcastSettings.internetAccessEnabled()
+                        || update.values.contains(where: { value in
+                            switch value {
+                            case .input(let input): input.selectedService != scope.service
+                            case .progress(let position):
+                                position.state != .playing && position.state != .buffering
+                            default: false
+                            }
+                        })
+                    {
+                        break
+                    }
+                }
+            } catch {}
+            await observation.cancel()
+            if !Task.isCancelled, let self, let view, self.hybridcastHost.webView === view {
+                self.closeHybridcast()
+            }
+        }
+    }
+
+    func invalidateHybridcastPlayback() {
+        if hybridcastHost.webView != nil {
+            closeHybridcast()
+        } else {
+            clearHybridcast()
+        }
+    }
+
+    private func clearHybridcast(resetPage: Bool = false) {
+        hybridcastEvents?.cancel()
+        hybridcastEvents = nil
+        hybridcastObservation?.cancel()
+        hybridcastObservation = nil
+        hybridcastScope = nil
+        if resetPage { hybridcast.resetPage() } else { hybridcast.invalidate() }
+        hybridcastHost.stop()
+    }
+
+    private func closeHybridcast(returning: HybridcastHTMLHost.BMLReturn? = nil) {
+        clearHybridcast()
+        if let kirinoSource {
+            resumeBMLAfterHybridcast = returning != nil
+            returningBML = returning
+            kirinoSource.reloadBrowser(reason: "Hybridcast presentation ended")
+        } else {
+            let access = hybridcastPlayback?.access
+            stopInput(detachWebBridge: false)
+            resumeBMLAfterHybridcast = returning != nil
+            returningBML = returning
+            loadContent()
+            if let access { startKirino(access) } else { startIfIdle() }
+        }
+    }
+
+    private func resumeBMLIfReady() {
+        guard resumeBMLAfterHybridcast, canStartDataBroadcast, canPressDataButton else { return }
+        resumeBMLAfterHybridcast = false
+        if !isContentVisible { pressDataButton() }
+    }
+
     // MARK: - Web -> Native
 
-    fileprivate func handleBridgeMessage(_ body: [String: Any]) {
-        guard let type = body["type"] as? String else { return }
+    /// WebContentプロセスが落ちたページには何も届かないので、読み込み直して全て送り直す。
+    fileprivate func handleWebContentTermination() {
+        guard hybridcastHost.webView == nil else { return }
+        logger.warning("BML web content process terminated")
+        guard reloadLimit.allowsReload(at: Date()) else {
+            stopInput(detachWebBridge: false)
+            status = .failed("データ放送の表示処理が繰り返し停止しました")
+            return
+        }
+        if let kirinoSource {
+            kirinoSource.reloadBrowser(reason: "web content process terminated")
+        } else if started {
+            let access = fallbackKirinoAccess
+            stopInput(detachWebBridge: false)
+            loadContent()
+            if let access { startKirino(access) } else { startIfIdle() }
+        } else {
+            isReady = false
+            loadContent()
+        }
+    }
+
+    fileprivate func handleBridgeMessage(_ body: [String: Any], pageURL: URL?) {
+        guard mmtHost == nil, hybridcastHost.webView == nil, let type = body["type"] as? String
+        else { return }
+        if let page = BMLPageIdentity.page(of: pageURL), page != loadedPage {
+            logger.debug("BML ignored \(type) from replaced page \(page)")
+            return
+        }
         switch type {
         case "ready":
             logger.info("BML web bundle ready (flushing \(pendingMessages.count) pending messages)")
             isReady = true
+            postHybridcastAvailability()
             flushPendingMessages()
+            refreshAudioOutput()
+            kirinoSource?.requestRefresh()
         case "tune":
             guard let request = BMLTuneRequest(bridgeMessage: body) else {
                 logger.warning("invalid BML tune request")
@@ -909,15 +1528,10 @@ final class DataBroadcastSession {
                 logger.warning("invalid BML layoutRects message")
                 return
             }
-            stageRect = layoutRects.stage
-            videoRect = layoutRects.video
-            if let stageRect, let videoRect {
-                logger.info("BML layoutRects: stage=\(stageRect) video=\(videoRect)")
-            } else {
-                logger.info("BML layout rect cleared by layoutRects")
-            }
+            bmlLayout.schedule(layoutRects)
         case "invisible":
             let nextValue = (body["value"] as? Bool) ?? false
+            if nextValue != isInvisible { finishClose(contentResponded: true) }
             logger.debug(
                 "BML invisible msg: \(nextValue) (current=\(isInvisible) presented=\(hasPresentedDocument))"
             )
@@ -934,7 +1548,24 @@ final class DataBroadcastSession {
                     "BML presentation state: status=\(String(describing: self.status)) invisible=\(self.isInvisible) presented=\(self.hasPresentedDocument) contentVisible=\(self.isContentVisible)"
                 )
             }
+        case "documentReady":
+            let wasDocumentReady = isDocumentReady
+            isDocumentReady = (body["value"] as? Bool) ?? false
+            if !isDocumentReady { finishClose(contentResponded: true) }
+            if isDocumentReady && !wasDocumentReady { presentationControl.finishPresentation() }
+            resumeBMLIfReady()
+            logger.debug("BML document ready: \(isDocumentReady)")
+        case "hybridcastBMLStartup":
+            guard BMLPageIdentity.page(of: pageURL) == loadedPage, returningBML != nil,
+                let succeeded = body["value"] as? Bool
+            else { return }
+            returningBML = nil
+            if !succeeded {
+                resumeBMLAfterHybridcast = false
+                status = .failed("指定されたデータ放送文書を表示できません")
+            }
         case "receiving":
+            logger.debug("BML receiving: \((body["value"] as? Bool) ?? false)")
             receivingClearTask?.cancel()
             receivingClearTask = nil
             if (body["value"] as? Bool) ?? false {
@@ -946,9 +1577,11 @@ final class DataBroadcastSession {
                     try? await Task.sleep(for: .milliseconds(300))
                     guard !Task.isCancelled else { return }
                     self?.isReceiving = false
+                    self?.resumeBMLIfReady()
                 }
             }
         case "networking":
+            logger.debug("BML networking: \((body["value"] as? Bool) ?? false)")
             networkingClearTask?.cancel()
             networkingClearTask = nil
             if (body["value"] as? Bool) ?? false {
@@ -960,10 +1593,11 @@ final class DataBroadcastSession {
                     try? await Task.sleep(for: .milliseconds(300))
                     guard !Task.isCancelled else { return }
                     self?.isNetworking = false
+                    self?.resumeBMLIfReady()
                 }
             }
         case "usedKeyList":
-            usedKeyGroups = Set((body["groups"] as? [String]) ?? [])
+            bmlKeyGroups = Set((body["groups"] as? [String]) ?? [])
             logger.info("BML usedKeyList: \(usedKeyGroups.sorted())")
         case "storageChanged":
             guard let key = body["key"] as? String else {
@@ -980,6 +1614,10 @@ final class DataBroadcastSession {
                 let multiline = body["multiline"] as? Bool
             else {
                 logger.warning("invalid BML input request")
+                return
+            }
+            guard !presentationControl.isHiddenByUser else {
+                post(#"{"type":"inputCancel","requestId":\#(requestId)}"#)
                 return
             }
             inputRequest = InputRequest(
@@ -1001,10 +1639,7 @@ final class DataBroadcastSession {
         case "log":
             logger.debug("[bml] \(body["message"] as? String ?? "")")
         case "loaded":
-            // 文書がひとつでも提示された。以降はコンテンツのinvisibleだけで
-            // 合成可否が決まる。
             hasPresentedDocument = true
-            isAwaitingPresentation = false
             logger.info(
                 "BML loaded: \(body["width"] as? Double ?? 0)x\(body["height"] as? Double ?? 0) profile=\(body["profile"] as? String ?? "?")"
             )
@@ -1044,11 +1679,12 @@ final class DataBroadcastSession {
     // MARK: - WebView construction
 
     // WKWebView copies its configuration at init time; registering the
-    // message handler on `webView.configuration` afterwards can silently do
+    // message handler on `bmlWebView.configuration` afterwards can silently do
     // nothing. Build the content controller into the configuration BEFORE
     // creating the web view (same order as PluginOverlayView).
     private static func makeWebView(
-        messageHandler: WKScriptMessageHandler, allowsInternetAccess: Bool
+        messageHandler: WKScriptMessageHandler, hybridcastHandler: WKScriptMessageHandlerWithReply,
+        allowsInternetAccess: Bool
     ) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(
@@ -1056,36 +1692,24 @@ final class DataBroadcastSession {
             forURLScheme: BMLURLSchemeHandler.scheme)
         let contentController = WKUserContentController()
         contentController.add(messageHandler, name: "bml")
-        // BMLBrowserはバンドルスクリプト評価時(initメッセージより前)に生成
-        // されるので、生成時点で確定していなければならない設定はここで
-        // atDocumentStartに注入する - web/bml/src/index.tsが参照。
-        contentController.addUserScript(
-            WKUserScript(
-                source: "window.kiririnBMLConfig = { internetAccess: \(allowsInternetAccess) };",
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true))
-        // kiririn-bml://オリジンのlocalStorageはWebKitがディスク永続化しない
-        // ため、ネイティブ側ミラー(dataBroadcast.webStorage)が正。バンドル
-        // スクリプトより先(atDocumentStart)にミラー内容でシードし直す。
-        contentController.addUserScript(
-            WKUserScript(
-                source: Self.storageSeedScript(
-                    snapshot: DataBroadcastSettings.webStorage()),
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true))
+        contentController.addScriptMessageHandler(
+            hybridcastHandler, contentWorld: .page, name: "hybridcastAIT")
         config.userContentController = contentController
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.isInspectable = true
-        #if os(macOS)
-            webView.setValue(false, forKey: "drawsBackground")
-        #else
-            webView.isOpaque = false
-            webView.backgroundColor = .clear
-            webView.scrollView.backgroundColor = .clear
-            webView.scrollView.isScrollEnabled = false
-            webView.scrollView.contentInsetAdjustmentBehavior = .never
+        BundledWebFont.install(in: config)
+        let bmlWebView = WKWebView(frame: .zero, configuration: config)
+        #if DEBUG
+            bmlWebView.isInspectable = true
         #endif
-        return webView
+        #if os(macOS)
+            bmlWebView.setValue(false, forKey: "drawsBackground")
+        #else
+            bmlWebView.isOpaque = false
+            bmlWebView.backgroundColor = .clear
+            bmlWebView.scrollView.backgroundColor = .clear
+            bmlWebView.scrollView.isScrollEnabled = false
+            bmlWebView.scrollView.contentInsetAdjustmentBehavior = .never
+        #endif
+        return bmlWebView
     }
 
     /// ミラーの内容でlocalStorageを丸ごと置き換えるスクリプト。clear()して
@@ -1108,6 +1732,7 @@ final class DataBroadcastSession {
     }
 
     private func loadContent() {
+        bmlLayout.reset(to: LayoutRects(stage: nil, video: nil))
         guard let url = BMLURLSchemeHandler.contentURL,
             BMLURLSchemeHandler.resourceURL(for: url) != nil
         else {
@@ -1115,13 +1740,32 @@ final class DataBroadcastSession {
             status = .failed("Webバンドルが見つかりません")
             return
         }
-        webView.load(URLRequest(url: url))
+        clearHybridcast(resetPage: true)
+        let controller = bmlWebView.configuration.userContentController
+        if let bmlPageSeed {
+            let otherScripts = controller.userScripts.filter { $0 !== bmlPageSeed }
+            controller.removeAllUserScripts()
+            otherScripts.forEach(controller.addUserScript)
+        }
+        let registers = returningBML.flatMap { try? Self.jsonText(for: $0.greg) } ?? "null"
+        let startup = returningBML.flatMap { try? Self.jsonText(for: $0.startup) } ?? "null"
+        let source = """
+            window.kiririnBMLConfig = { internetAccess: \(allowsBMLInternetAccess), greg: \(registers), startup: \(startup) };
+            \(Self.storageSeedScript(snapshot: DataBroadcastSettings.webStorage()))
+            """
+        let seed = WKUserScript(
+            source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        controller.addUserScript(seed)
+        bmlPageSeed = seed
+        loadedPage += 1
+        bmlWebView.load(URLRequest(url: BMLPageIdentity.url(base: url, page: loadedPage) ?? url))
     }
     deinit {
-        let webView = self.webView
+        let bmlWebView = self.bmlWebView
         Task { @MainActor in
-            let contentController = webView.configuration.userContentController
+            let contentController = bmlWebView.configuration.userContentController
             contentController.removeScriptMessageHandler(forName: "bml")
+            contentController.removeScriptMessageHandler(forName: "hybridcastAIT")
             contentController.removeAllUserScripts()
         }
     }
@@ -1131,7 +1775,9 @@ final class DataBroadcastSession {
 /// proxy breaks the cycle back to `DataBroadcastSession`, which itself owns
 /// the `WKWebView` (and therefore the content controller). Mirrors
 /// PluginOverlayView's `LeakAversionScriptMessageHandler`.
-private final class LeakAversionBMLMessageHandler: NSObject, WKScriptMessageHandler {
+private final class LeakAversionBMLMessageHandler: NSObject, WKScriptMessageHandler,
+    WKNavigationDelegate
+{
     weak var session: DataBroadcastSession?
 
     nonisolated func userContentController(
@@ -1139,7 +1785,27 @@ private final class LeakAversionBMLMessageHandler: NSObject, WKScriptMessageHand
     ) {
         Task { @MainActor [weak self] in
             guard let self, let body = message.body as? [String: Any] else { return }
-            self.session?.handleBridgeMessage(body)
+            self.session?.handleBridgeMessage(body, pageURL: message.frameInfo.request.url)
         }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        session?.handleWebContentTermination()
+    }
+}
+
+@MainActor
+private final class HybridcastBMLMessageHandler: NSObject, WKScriptMessageHandlerWithReply {
+    weak var session: DataBroadcastSession?
+
+    func userContentController(
+        _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+    ) async -> (Any?, String?) {
+        guard message.frameInfo.isMainFrame,
+            let session, let body = message.body as? [String: Any]
+        else { return (NSNull(), nil) }
+        return (
+            await session.handleHybridcastMessage(body, pageURL: message.frameInfo.request.url), nil
+        )
     }
 }

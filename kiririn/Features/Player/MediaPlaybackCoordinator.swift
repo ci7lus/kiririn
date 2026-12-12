@@ -27,8 +27,12 @@ final class MediaPlaybackCoordinator {
             guard let playerState = selectedPlayerState(in: appModel) else { return }
             _ = playerState.currentPlayable
             _ = playerState.isPlaying
+            _ = playerState.canTogglePlayPause
             _ = playerState.playbackStatus
             _ = playerState.playbackRate
+            _ = playerState.playbackRateOptions
+            _ = playerState.canSeekByTime
+            _ = playerState.canRewindPlayback
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.schedulePlaybackObservation()
@@ -75,8 +79,6 @@ final class MediaPlaybackCoordinator {
         commandCenter.skipBackwardCommand.addTarget { [weak self] event in
             self?.skip(event, fallbackInterval: -15) ?? .noSuchContent
         }
-        commandCenter.changePlaybackRateCommand.supportedPlaybackRates =
-            PlayerPlaybackOptionCatalog.rateOptions.map(NSNumber.init(value:))
         commandCenter.changePlaybackRateCommand.addTarget { [weak self] event in
             self?.changePlaybackRate(event) ?? .noSuchContent
         }
@@ -120,21 +122,32 @@ final class MediaPlaybackCoordinator {
     }
 
     private func updateCommandAvailability(for playerState: PlayerState?) {
-        let hasContent = playerState?.currentPlayable != nil && playerState?.player != nil
+        let hasContent =
+            playerState?.currentPlayable != nil && playerState?.hasActivePlaybackEngine == true
+        let canTogglePlayPause = playerState?.canTogglePlayPause == true
         let isPlaying = playerState?.isPlaying == true
-        let isSeekable = playerState?.player?.isSeekable == true
+        let isSeekable = playerState?.canSeekByTime == true
 
-        commandCenter.playCommand.isEnabled = hasContent && !isPlaying
-        commandCenter.pauseCommand.isEnabled = hasContent && isPlaying
-        commandCenter.togglePlayPauseCommand.isEnabled = hasContent
+        commandCenter.playCommand.isEnabled = hasContent && canTogglePlayPause && !isPlaying
+        commandCenter.pauseCommand.isEnabled = hasContent && canTogglePlayPause && isPlaying
+        commandCenter.togglePlayPauseCommand.isEnabled = hasContent && canTogglePlayPause
         commandCenter.changePlaybackPositionCommand.isEnabled = hasContent && isSeekable
         commandCenter.skipForwardCommand.isEnabled = hasContent && isSeekable
-        commandCenter.skipBackwardCommand.isEnabled = hasContent && isSeekable
-        commandCenter.changePlaybackRateCommand.isEnabled = hasContent
+        commandCenter.skipBackwardCommand.isEnabled =
+            hasContent && playerState?.canRewindPlayback == true
+        let rates = playerState?.playbackRateOptions ?? []
+        let rateCommand = commandCenter.changePlaybackRateCommand
+        rateCommand.isEnabled = hasContent && !rates.isEmpty
+        let supportedRates = rates.map(NSNumber.init(value:))
+        if rateCommand.supportedPlaybackRates != supportedRates {
+            rateCommand.supportedPlaybackRates = supportedRates
+        }
     }
 
     private func setPlaying(_ enabled: Bool) -> MPRemoteCommandHandlerStatus {
-        guard let playerState = selectedPlayerState(), playerState.player != nil else {
+        guard let playerState = selectedPlayerState(), playerState.hasActivePlaybackEngine,
+            playerState.canTogglePlayPause
+        else {
             return .noSuchContent
         }
         playerState.setPlaying(enabled)
@@ -142,7 +155,9 @@ final class MediaPlaybackCoordinator {
     }
 
     private func togglePlayPause() -> MPRemoteCommandHandlerStatus {
-        guard let playerState = selectedPlayerState(), playerState.player != nil else {
+        guard let playerState = selectedPlayerState(), playerState.hasActivePlaybackEngine,
+            playerState.canTogglePlayPause
+        else {
             return .noSuchContent
         }
         playerState.togglePlayPause()
@@ -154,7 +169,7 @@ final class MediaPlaybackCoordinator {
     ) -> MPRemoteCommandHandlerStatus {
         guard let event = event as? MPChangePlaybackPositionCommandEvent,
             let playerState = selectedPlayerState(),
-            playerState.player?.isSeekable == true
+            playerState.canSeekByTime, event.positionTime.isFinite
         else {
             return .noSuchContent
         }
@@ -167,14 +182,13 @@ final class MediaPlaybackCoordinator {
         fallbackInterval: TimeInterval
     ) -> MPRemoteCommandHandlerStatus {
         guard let event = event as? MPSkipIntervalCommandEvent,
-            let playerState = selectedPlayerState(),
-            playerState.player?.isSeekable == true
+            let playerState = selectedPlayerState()
         else {
             return .noSuchContent
         }
         let interval = event.interval.isFinite ? event.interval : abs(fallbackInterval)
-        playerState.skip(by: fallbackInterval < 0 ? -interval : interval)
-        return .success
+        let seconds = fallbackInterval < 0 ? -interval : interval
+        return playerState.skip(by: seconds) ? .success : .noSuchContent
     }
 
     private func changePlaybackRate(
@@ -182,7 +196,7 @@ final class MediaPlaybackCoordinator {
     ) -> MPRemoteCommandHandlerStatus {
         guard let event = event as? MPChangePlaybackRateCommandEvent,
             let playerState = selectedPlayerState(),
-            PlayerPlaybackOptionCatalog.rateOptions.contains(event.playbackRate)
+            playerState.playbackRateOptions.contains(event.playbackRate)
         else {
             return .noSuchContent
         }
