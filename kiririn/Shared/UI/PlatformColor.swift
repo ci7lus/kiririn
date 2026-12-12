@@ -1,6 +1,10 @@
 import SwiftUI
 
 extension Color {
+    static let accentText = Color("PinkAccentText")
+    static let primaryFill = Color("AccentColor")
+    static let favorite = Color.yellow.mix(with: .primary, by: 0.4, in: .device)
+
     static var kiririnSystemBackground: Color {
         #if canImport(UIKit)
             return Color(.systemBackground)
