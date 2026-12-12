@@ -1,6 +1,6 @@
 import Foundation
 
-protocol ServerProvider {
+protocol ServerProvider: AnyObject {
     func checkConnection() async throws -> String?
     func fetchHeaders() async throws -> [String: String]
     func cancelInFlightRequests()

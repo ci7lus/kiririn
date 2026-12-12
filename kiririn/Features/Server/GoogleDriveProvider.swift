@@ -37,6 +37,7 @@ private struct GoogleDriveCredentials {
 }
 
 final class GoogleDriveProvider: RecordingServerProvider {
+    static let filesURL = URL(string: "https://www.googleapis.com/drive/v3/files/")!
     private static let requestTimeout: TimeInterval = 60
     private let lock = NSLock()
     private var _configuration: ServerConfiguration
@@ -238,8 +239,8 @@ final class GoogleDriveProvider: RecordingServerProvider {
     }
 
     func buildRecordedPlayable(record: Recorded, variant: RecordedVariant) -> Playable {
-        let streamURL = URL(
-            string: "https://www.googleapis.com/drive/v3/files/\(record.id)?alt=media")!
+        let streamURL = Self.filesURL.appendingPathComponent(record.id)
+            .appending(queryItems: [URLQueryItem(name: "alt", value: "media")])
         var playable = Playable(
             streamURL: streamURL,
             headers: [:],
