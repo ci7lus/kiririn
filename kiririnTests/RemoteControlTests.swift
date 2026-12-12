@@ -25,6 +25,13 @@ private nonisolated final class InMemoryRemoteTrustedPeerDataStore:
 
 @Suite(IsolatedAppStorage())
 struct RemoteControlTests {
+    @Test func dvrLiveRewindKeepsForwardAndOrdinarySeekUnavailable() {
+        #expect(PlayerDVRPolicy.canSkip(seconds: -10, seekable: false, canRewind: true))
+        #expect(!PlayerDVRPolicy.canSkip(seconds: 10, seekable: false, canRewind: true))
+        #expect(!PlayerDVRPolicy.canSkip(seconds: -10, seekable: false, canRewind: false))
+        #expect(PlayerDVRPolicy.canSkip(seconds: 10, seekable: true, canRewind: true))
+    }
+
     @Test func protocolEnvelopeRoundTripsCommands() throws {
         let requestID = UUID()
         let envelope = RemoteControlEnvelope(

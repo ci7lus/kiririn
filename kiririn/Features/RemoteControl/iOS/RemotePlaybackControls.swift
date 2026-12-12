@@ -23,14 +23,15 @@
                         in: 0...max(player.duration, 1),
                         onEditingChanged: seekEditingChanged
                     )
+                    .tint(.primaryFill)
                     .accessibilityLabel("再生位置")
                 }
 
-                HStack(spacing: 14) {
+                RemoteControlRow(spacing: 14) {
                     RemoteTransportButton(
                         title: "10秒戻る",
                         systemImage: "gobackward.10",
-                        isDisabled: !player.isSeekable,
+                        isDisabled: !(player.canRewind ?? player.isSeekable),
                         action: skipBackward
                     )
 

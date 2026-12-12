@@ -15,12 +15,12 @@
                         .font(isPrimary ? .title : .title2)
                     Text(title)
                         .font(.caption)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: isPrimary ? 72 : 64)
                 .foregroundStyle(isPrimary ? Color.white : Color.primary)
                 .background(
-                    isPrimary ? Color.accentColor : Color.primary.opacity(0.08),
+                    isPrimary ? Color.primaryFill : Color.primary.opacity(0.08),
                     in: RoundedRectangle(cornerRadius: 14)
                 )
                 .overlay {

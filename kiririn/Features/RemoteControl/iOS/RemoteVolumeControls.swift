@@ -15,7 +15,7 @@
         }
 
         var body: some View {
-            HStack(spacing: 10) {
+            RemoteControlRow(spacing: 10) {
                 Button("音量を下げる", systemImage: "minus", action: decreaseVolume)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.bordered)
@@ -33,6 +33,7 @@
                     in: 0...200,
                     onEditingChanged: volumeEditingChanged
                 )
+                .tint(.primaryFill)
                 .accessibilityLabel("音量")
                 .accessibilityValue("\(Int(volume.rounded()))パーセント")
                 .sensoryFeedback(.selection, trigger: isSnappedToNormalVolume) { _, isSnapped in

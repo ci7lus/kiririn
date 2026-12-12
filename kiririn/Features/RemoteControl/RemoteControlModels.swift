@@ -47,6 +47,8 @@ nonisolated struct RemotePlayerSnapshot: Codable, Equatable, Identifiable, Senda
     let videoTracks: [RemoteControlTrack]
     let selectedVideoTrackID: String?
     let bmlKeyGroups: Set<BMLKeyGroup>
+    var canRewind: Bool? = nil
+    var rateOptions: [Float]? = nil
 }
 
 nonisolated struct RemoteTrustedPeer: Codable, Equatable, Identifiable, Sendable {

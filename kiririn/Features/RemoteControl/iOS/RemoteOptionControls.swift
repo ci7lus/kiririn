@@ -2,6 +2,7 @@
     import SwiftUI
 
     struct RemoteOptionControls: View, Equatable {
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
         let player: RemotePlayerSnapshot
         let send: (RemoteControlCommand) -> Void
 
@@ -9,6 +10,7 @@
             lhs.player.id == rhs.player.id
                 && lhs.player.capabilities == rhs.player.capabilities
                 && lhs.player.rate == rhs.player.rate
+                && lhs.player.rateOptions == rhs.player.rateOptions
                 && lhs.player.audioTracks == rhs.player.audioTracks
                 && lhs.player.selectedAudioTrackSelection
                     == rhs.player.selectedAudioTrackSelection
@@ -17,8 +19,9 @@
         }
 
         var body: some View {
-            HStack(spacing: 8) {
+            RemoteControlRow(spacing: 8) {
                 if player.capabilities.contains(.rate) {
+                    let rates = player.rateOptions ?? PlayerPlaybackOptionCatalog.rateOptions
                     Menu {
                         Picker(
                             "再生速度",
@@ -27,7 +30,7 @@
                                 set: { send(.setRate($0)) }
                             )
                         ) {
-                            ForEach(PlayerPlaybackOptionCatalog.rateOptions, id: \.self) { rate in
+                            ForEach(rates, id: \.self) { rate in
                                 Text(PlayerPlaybackOptionCatalog.rateLabel(rate))
                                     .tag(rate)
                             }
@@ -115,7 +118,7 @@
                 Text(value)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
             }
             .frame(maxWidth: .infinity, minHeight: 48)
             .contentShape(Rectangle())

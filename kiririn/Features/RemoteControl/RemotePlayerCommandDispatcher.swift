@@ -54,29 +54,33 @@ final class RemotePlayerCommandDispatcher {
 
         switch request.command {
         case .setPlaying(let enabled):
-            guard state.player != nil else { return .unavailable }
+            guard state.hasActivePlaybackEngine else { return .unavailable }
             state.setPlaying(enabled)
         case .seekToTime(let time):
             guard time.isFinite, time >= 0 else { return .invalidValue }
-            guard state.player?.isSeekable == true else { return .unavailable }
+            guard state.canSeekByTime else { return .unavailable }
             state.seek(toTime: time)
         case .skipBy(let seconds):
             guard seconds.isFinite else { return .invalidValue }
-            guard state.player?.isSeekable == true else { return .unavailable }
-            state.skip(by: seconds)
+            guard state.skip(by: seconds) else { return .unavailable }
         case .setRate(let rate):
-            guard PlayerPlaybackOptionCatalog.rateOptions.contains(rate) else {
-                return .invalidValue
-            }
+            let rates = state.playbackRateOptions
+            guard !rates.isEmpty else { return .unavailable }
+            guard rates.contains(rate) else { return .invalidValue }
             state.setRate(rate)
         case .setVolume(let volume):
+            guard state.supportsPlayerVolume else { return .unavailable }
             guard volume.isFinite, (0...200).contains(volume) else { return .invalidValue }
             state.setVolume(volume)
             windowEndpoint(for: request.playerID)?.showVolumeFeedback()
         case .setMuted(let enabled):
+            guard state.supportsPlayerVolume else { return .unavailable }
             state.setMuted(enabled)
             windowEndpoint(for: request.playerID)?.showVolumeFeedback()
         case .selectAudioTrack(let remoteSelection):
+            guard state.supportsVLCPlaybackOptions || !state.availableAudioTracks.isEmpty else {
+                return .unavailable
+            }
             if let remoteSelection {
                 guard
                     let track = state.availableAudioTracks.first(where: {
@@ -94,6 +98,9 @@ final class RemotePlayerCommandDispatcher {
                 state.selectAudioTrack(nil)
             }
         case .selectVideoTrack(let trackID):
+            guard state.supportsVLCPlaybackOptions || !state.availableVideoTracks.isEmpty else {
+                return .unavailable
+            }
             guard let track = state.availableVideoTracks.first(where: { $0.id == trackID }) else {
                 return .invalidValue
             }
@@ -104,10 +111,13 @@ final class RemotePlayerCommandDispatcher {
             guard state.isPipAvailable else { return .unavailable }
             state.setPipEnabled(enabled)
         case .takeCapture:
-            guard state.player != nil else { return .unavailable }
+            guard state.player != nil || state.kirinoEngine != nil else { return .unavailable }
             state.takeCapture()
         case .setRecording(let enabled):
-            guard !enabled || state.isPlaying else { return .unavailable }
+            guard state.supportsRecording else { return .unavailable }
+            guard enabled == state.isRecording || state.canToggleRecording else {
+                return .unavailable
+            }
             state.setRecording(enabled)
         case .reload:
             state.reloadCurrentPlayable()
@@ -149,13 +159,14 @@ final class RemotePlayerCommandDispatcher {
 
     private func makeSnapshot(for state: PlayerState) -> RemotePlayerSnapshot {
         let windowSnapshot = windowEndpoint(for: state.id)?.snapshot
-        let status = state.playbackStatus
-        let duration = state.currentPlayable?.length ?? 0
+        let duration = state.playbackTimelineDuration
 
         var capabilities: Set<RemoteControlCapability> = [
-            .playback, .rate, .volume, .subtitle, .capture, .recording, .reload,
+            .playback, .volume, .subtitle, .capture, .recording, .reload,
         ]
-        if state.player?.isSeekable == true {
+        let rates = state.playbackRateOptions
+        if !rates.isEmpty { capabilities.insert(.rate) }
+        if state.canSeekByTime {
             capabilities.insert(.seek)
         }
         if !state.availableAudioTracks.isEmpty {
@@ -170,6 +181,11 @@ final class RemotePlayerCommandDispatcher {
         if state.bmlAvailable {
             capabilities.insert(.dataBroadcast)
         }
+        if !state.supportsPlayerVolume { capabilities.remove(.volume) }
+        if !state.supportsRecording { capabilities.remove(.recording) }
+        if !state.supportsVLCPlaybackOptions {
+            capabilities.remove(.pictureInPicture)
+        }
         if windowSnapshot != nil {
             capabilities.formUnion([.fullscreen, .alwaysOnTop, .close])
         }
@@ -179,8 +195,8 @@ final class RemotePlayerCommandDispatcher {
             title: state.currentPlayable?.title ?? "プレイヤー",
             serviceName: state.currentPlayable?.serviceName,
             isPlaying: state.isPlaying,
-            isSeekable: state.player?.isSeekable ?? false,
-            time: status.time,
+            isSeekable: state.canSeekByTime,
+            time: state.playbackTimelineTime,
             duration: duration,
             rate: state.playbackRate,
             volume: state.volume,
@@ -223,7 +239,9 @@ final class RemotePlayerCommandDispatcher {
                         BMLKeyGroup.init(rawValue:)
                     ) ?? []
                 )
-                : []
+                : [],
+            canRewind: state.canRewindPlayback,
+            rateOptions: rates
         )
     }
 

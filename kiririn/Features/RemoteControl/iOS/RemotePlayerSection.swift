@@ -2,6 +2,7 @@
     import SwiftUI
 
     struct RemotePlayerSection: View {
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
         let service: RemoteControlService
 
         var body: some View {
@@ -32,12 +33,13 @@
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(player.title)
                                         .broadcastFont()
-                                        .lineLimit(2)
+                                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                                     if let serviceName = player.serviceName {
                                         Text(serviceName)
                                             .font(.subheadline)
                                             .foregroundStyle(.secondary)
-                                            .lineLimit(1)
+                                            .lineLimit(
+                                                dynamicTypeSize.isAccessibilitySize ? nil : 1)
                                     }
                                 }
                             }

@@ -18,10 +18,10 @@
                         .italic()
                         .bold()
                         .font(.title3)
-                        .frame(height: 22)
+                        .frame(minHeight: 22)
                     Text("データ")
                         .font(.caption)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: 58)
                 .contentShape(Rectangle())
