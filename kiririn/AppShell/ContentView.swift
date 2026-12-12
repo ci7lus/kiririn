@@ -119,7 +119,7 @@ struct ContentView: View {
 
     var body: some View {
         mainStack
-            .tint(.accentColor)
+            .playerTheme()
             .onAppear {
                 isLoadingIndicatorVisible = manager.isDataLoading
                 droppedPluginAlertMessage = pluginStore.droppedPluginAlertMessage
@@ -183,7 +183,7 @@ struct ContentView: View {
                 switch newPhase {
                 case .active:
                     appModel.remoteControlService.handleAppDidBecomeActive()
-                    if playerState.isPipEnabled {
+                    if playerState.isPipEnabled && playerState.kirinoEngine == nil {
                         playerState.isPipEnabled = false
                     }
                     Task {
@@ -217,7 +217,7 @@ struct ContentView: View {
                     NotificationCenter.default.publisher(
                         for: UIApplication.userDidTakeScreenshotNotification)
                 ) { _ in
-                    guard playerState.player != nil else { return }
+                    guard playerState.hasActivePlaybackEngine else { return }
                     playerState.takeCapture()
                 }
                 .fileImporter(
@@ -318,7 +318,7 @@ struct ContentView: View {
             #endif
 
             #if !os(macOS)
-                if playerState.player != nil {
+                if playerState.hasActivePlaybackEngine {
                     PlayerOverlayView_iOS(
                         playerState: playerState, manager: manager, pluginStore: pluginStore,
                         appModel: appModel

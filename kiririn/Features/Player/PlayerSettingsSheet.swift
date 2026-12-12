@@ -33,7 +33,6 @@ enum PlayerPlaybackOptionCatalog {
 /// チェックマークが点滅し、クリックも受け付けなくなる。
 struct PlayerPlaybackOptionMenuEntries: View {
     let playerState: PlayerState
-    let isSeekActionAvailable: Bool
 
     var body: some View {
         content
@@ -41,7 +40,8 @@ struct PlayerPlaybackOptionMenuEntries: View {
 
     @ViewBuilder
     private var content: some View {
-        if isSeekActionAvailable {
+        let rates = playerState.playbackRateOptions
+        if !rates.isEmpty {
             Menu {
                 Picker(
                     "再生速度",
@@ -50,7 +50,7 @@ struct PlayerPlaybackOptionMenuEntries: View {
                         set: { playerState.setRate($0) }
                     )
                 ) {
-                    ForEach(PlayerPlaybackOptionCatalog.rateOptions, id: \.self) { rate in
+                    ForEach(rates, id: \.self) { rate in
                         Text(PlayerPlaybackOptionCatalog.rateLabel(rate)).tag(rate)
                     }
                 }
