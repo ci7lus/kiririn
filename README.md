@@ -8,22 +8,38 @@ kiririn は macOS/iOS 上において、デジタル放送の視聴を行うプ�
 
 アプリの主な機能は次のとおりです。
 
-- 番組情報の表示 (MPEG2-TS または MMT/TLV のみ)
+- 放送中の番組の再生 (Mirakurun / EPGStation / HTTP)
+- 録画番組の再生 (ローカルファイル / HTTP / EPGStation / KonomiTV / Google Drive)
 - 番組表の表示 (Mirakurun / EPGStation 接続時)
-- 録画の再生 (EPGStation / KonomiTV / Google Drive 接続時)
-- キャプチャ画像の簡易管理
+- キャプチャ画像の管理
 - [プラグイン](#プラグイン)による機能拡張
-- データ放送 (Mahiron 接続時のみ)
 
-動画再生周りの機能は次のとおりです。(VLCKit 由来)
+旧プレイヤー (VLCKit) 選択時に使えるようになる機能は以下のとおりです。
 
-- MPEG2-TS の再生
-- ARIB STD-B24 形式の字幕表示 (libaribcaption)
-- デュアルモノ対応
-- 5.1ch 音声の仮想サラウンド化
-- MMT/TLV の再生 (部分的なサポート)
-- HDR 表示 / BS4K 向け SDR トーンマッピング
+- MPEG2-TS および MMT/TLV の再生
+- 字幕の表示 (ARIB-STD-B24, libaribcaption)
+- デュアルモノ音声の再マッピング
+- 5.1ch 音声の仮想サラウンド化 (sofa)
+- 番組情報の表示 (MPEG2-TS / MMT/TLV)
+- HDR 表示および BS4K 向け SDR トーンマッピング
 - PiP (iOS のみ)
+- データ放送の表示 (web-bml, Mahiron 接続時のみ)
+
+新プレイヤー (KirinoPlayer) 選択時に使えるようになる機能は以下のとおりです。<br>
+実験的な実装のため、特定のケースでうまく動作しない可能性があります。
+
+- MPEG2-TS および MMT/TLV の再生
+- 字幕の表示 (ARIB-STD-B24 / ARIB-STD-B62, libaribcaption)
+- デュアルモノ音声の再マッピング
+- 5.1ch / 22.2 ch 音声の空間オーディオ化
+- 番組情報の表示 (MPEG2-TS / MMT/TLV)
+- HDR 表示および BS4K 向け SDR トーンマッピング
+- PiP (iOS のみ)
+- データ放送の表示 (web-bml, libaribhtml5.js)
+- 地上デジタル放送のライブ視聴中に、対応する番組から Hybridcast を起動（データ放送のインターネット接続を許可した場合）
+- 放送中の番組の録画
+- 放送中の番組の巻き戻し (DVR) と追っかけ再生
+- 録画再生中の動的 CM 検知とスキップ (MPEG2-TS のみ)
 
 ## 実行方法
 
@@ -39,7 +55,7 @@ macOS 15.4 (Sequoia) 以上での実行に対応しているはずです。動�
 
 プレリリース版を TestFlight にて配布しています。<br>
 TestFlight 参加リンクは [Releases](https://github.com/ci7lus/kiririn/releases) に記載しています。<br>
-iOS 18.4 以上での実行に対応しているはずです。動作確認は 26.6 で行っています。
+iOS 18.4 以上での実行に対応しているはずです。動作確認は 27.2 で行っています。
 
 ## プラグイン
 
@@ -61,6 +77,11 @@ open kiririn.xcodeproj
 VLCKit は[フォーク](https://github.com/neneka/vlckit)して改変したものを使用しています。<br>
 `setup.sh` を実行するとダウンロードされます。<br>
 
+### KirinoPlayer について
+
+kiririn をメインターゲットとした実験的な動画プレイヤーです。<br>
+[ci7lus/libkirino](https://github.com/ci7lus/libkirino) にて頒布しています。
+
 ## 謝辞
 
 本アプリは次のプロジェクトを利用または参考にして実装しています。
@@ -70,6 +91,7 @@ VLCKit は[フォーク](https://github.com/neneka/vlckit)して改変したも�
 - [xqq/libaribcaption](https://github.com/xqq/libaribcaption)
 - [adobe-fonts/source-han-sans](https://github.com/adobe-fonts/source-han-sans)
 - [otya128/web-bml](https://github.com/otya128/web-bml)
+- [makeding/libaribhtml5](https://github.com/makeding/libaribhtml5)
 - [xtne6f/tsreadex](https://github.com/xtne6f/tsreadex)
 - [superfashi/FFmpeg](https://github.com/superfashi/FFmpeg)
 - [saindriches/FFmpeg](https://github.com/saindriches/FFmpeg)
@@ -77,6 +99,7 @@ VLCKit は[フォーク](https://github.com/neneka/vlckit)して改変したも�
 - [l3tnun/EPGStation](https://github.com/l3tnun/EPGStation)
 - [tsukumijima/KonomiTV](https://github.com/tsukumijima/KonomiTV)
 - [rokoucha/Mahiron](https://github.com/rokoucha/Mahiron)
+- [SlashNephy/kotatsu](https://github.com/SlashNephy/kotatsu)
 
 ### プロ生ちゃん アプリ開発支援プログラムについて
 
