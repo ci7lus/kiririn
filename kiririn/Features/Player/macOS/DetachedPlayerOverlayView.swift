@@ -1,4 +1,5 @@
 #if os(macOS)
+    import Accessibility
     import AppKit
     import Combine
     import KppxKit
@@ -13,19 +14,23 @@
         let appModel: AppModel
         let pluginStore: PluginStore
         @Binding var isAlwaysOnTop: Bool
-        @Binding var isControllerVisible: Bool
+        let controlsVisibility: PlayerControlsVisibility_macOS
         let isPointerOverTitlebar: Bool
         let playerWindowReference: WindowReference_macOS
         var volumeFeedbackRequestID: UUID? = nil
         let onToggleFullscreen: () -> Void
 
         @Environment(\.openWindow) private var openWindow
-        @State private var hideControllerTask: DispatchWorkItem?
-        @State private var isPointerOverBottomController = false
+        @Environment(\.colorSchemeContrast) private var contrast
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+        @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+        @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
+        @AppStorage(AppModel.playerCharacterShortcutsKey, store: AppEnvironment.defaults)
+        private var characterShortcutsEnabled = true
+        @FocusState private var controlsFocused: Bool
         @State private var lastBackgroundTap: BackgroundTap?
         @State private var activationTapSuppressionDeadline: TimeInterval?
         @State private var isPlayerFullscreen = false
-        @State private var isCursorHidden = false
         @State private var seekFeedbackText = ""
         @State private var isSeekFeedbackVisible = false
         @State private var seekFeedbackHideTask: DispatchWorkItem?
@@ -36,28 +41,29 @@
         @State private var captureFeedbackSystemImage = ""
         @State private var isCaptureFeedbackVisible = false
         @State private var captureFeedbackHideTask: DispatchWorkItem?
-        @State private var isPlaybackErrorAlertPresented = false
-        @State private var playbackErrorAlertMessage = ""
         @State private var bmlKeyMonitor: BMLKeyMonitor?
         @State private var bmlRemotePanel: BMLRemotePanelController?
-        @AppStorage(DataBroadcastSettings.receivingIndicatorKey, store: AppEnvironment.defaults)
-        private var isBMLReceivingIndicatorEnabled =
-            DataBroadcastSettings.receivingIndicatorDefault
 
         private var playerWindow: NSWindow? {
             playerWindowReference.window
         }
 
-        private var displayDuration: Double { playerState.currentPlayable?.length ?? 0 }
+        private var isControllerVisible: Bool {
+            controlsVisibility.isVisible
+                || (playerWindow?.isKeyWindow == true
+                    && playerState.commercialSkipControl == .skipping)
+        }
+
+        private var displayDuration: Double { playerState.playbackTimelineDuration }
         private var displayProgress: Double {
             if let scrubPosition = playerState.scrubPosition { return Double(scrubPosition) }
-            return Double(playerState.playbackStatus.position)
+            return playerState.playbackTimelineProgress
         }
         private var displayTime: Double {
             if let scrubPosition = playerState.scrubPosition, displayDuration > 0 {
                 return displayDuration * Double(scrubPosition)
             }
-            return playerState.playbackStatus.time
+            return playerState.playbackTimelineTime
         }
 
         var body: some View {
@@ -67,9 +73,29 @@
                     Color.black
 
                     GeometryReader { videoGeo in
-                        let videoFrame = bmlVideoFrame(in: videoGeo.size)
+                        let surface = CGRect(origin: .zero, size: videoGeo.size)
+                        let session = playerState.dataBroadcastSession
+                        let stage = session?.stageFrame(in: surface) ?? surface
+                        let videoFrame =
+                            playerState.bmlContentVisible
+                            ? session?.videoFrame(in: stage) ?? stage : surface
                         ZStack {
-                            if let player = playerState.player {
+                            if playerState.bmlContentVisible,
+                                let rgb = session?.backgroundColorRGB
+                            {
+                                Color(
+                                    .sRGB, red: Double((rgb >> 16) & 255) / 255,
+                                    green: Double((rgb >> 8) & 255) / 255,
+                                    blue: Double(rgb & 255) / 255
+                                )
+                                .frame(width: stage.width, height: stage.height)
+                            }
+                            if let session = playerState.kirinoEngine {
+                                KirinoDisplayLayerView(session: session)
+                                    .frame(width: videoFrame.width, height: videoFrame.height)
+                                    .position(x: videoFrame.midX, y: videoFrame.midY)
+                                    .transaction { $0.disablesAnimations = true }
+                            } else if let player = playerState.player {
                                 PlayerLayerView(
                                     player: player,
                                     isPipEnabled: playerState.isPipEnabled,
@@ -97,14 +123,29 @@
                                 Color.black
                             }
 
-                            if let session = playerState.dataBroadcastSession {
+                            if playerState.bmlContentVisible,
+                                session?.hidesVideo == true
+                            {
+                                let rgb = session?.backgroundColorRGB ?? 0
+                                Color(
+                                    .sRGB, red: Double((rgb >> 16) & 255) / 255,
+                                    green: Double((rgb >> 8) & 255) / 255,
+                                    blue: Double(rgb & 255) / 255
+                                )
+                                .frame(width: stage.width, height: stage.height)
+                            }
+
+                            if let session {
                                 // Visibility is content-driven (ARIB invisible state):
                                 // the content shows itself on DataButton. Mouse input
                                 // never reaches this layer anyway - the input surface
                                 // sits above it in the ZStack; BML is keyboard-only.
                                 BMLOverlayView_macOS(session: session)
                                     .id(ObjectIdentifier(session.webView))
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .onChange(of: surface.size, initial: true) { _, size in
+                                        session.playerSize = size
+                                    }
+                                    .frame(width: stage.width, height: stage.height)
                                     .opacity(playerState.bmlContentVisible ? 1 : 0)
                                     .allowsHitTesting(false)
                             }
@@ -147,6 +188,7 @@
                     }
 
                     controllerOverlay(scale: overlayScale)
+                        .focused($controlsFocused)
                         .opacity(isControllerVisible ? 1 : 0)
                         .allowsHitTesting(isControllerVisible)
 
@@ -166,9 +208,18 @@
                     seekFeedbackOverlay(scale: overlayScale)
                     volumeFeedbackOverlay(scale: overlayScale)
                     captureFeedbackOverlay(scale: overlayScale)
-                    playbackErrorOverlay(scale: overlayScale)
+                    PlayerPlaybackErrorView(playerState: playerState)
 
-                    keyboardShortcuts
+                    if playerState.dataBroadcastSession?.inputRequest == nil {
+                        keyboardShortcuts
+                            .accessibilityHidden(true)
+                            .focusable(false)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    PlayerCommercialBreakNoticeView(playerState: playerState)
+                        .padding(.bottom, 56 * overlayScale)
+                        .padding(.trailing, 16 * overlayScale)
                 }
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
@@ -176,8 +227,14 @@
                 .background {
                     PlayerPointerTrackingView_macOS(onHover: handleWindowHover)
                 }
+                .onChange(
+                    of: controlsFocused || voiceOverEnabled || switchControlEnabled, initial: true
+                ) { _, keepVisible in
+                    playerState.keepsControlsVisible = keepVisible
+                    controlsVisibility.setPersistentVisibility(keepVisible)
+                }
                 .onChange(of: isPointerOverTitlebar) { _, isHovered in
-                    handleTitlebarHover(isHovered)
+                    controlsVisibility.titlebarHoverChanged(isHovered)
                 }
                 .animation(
                     .easeInOut(duration: 0.18),
@@ -185,20 +242,17 @@
                 )
                 .onAppear {
                     isPlayerFullscreen = playerWindow?.styleMask.contains(.fullScreen) ?? false
-                    setControllerVisible(true, animated: false)
-                    scheduleControllerHide()
+                    controlsVisibility.appear()
+                    if isPointerOverTitlebar { controlsVisibility.titlebarHoverChanged(true) }
                 }
                 .onDisappear {
-                    hideControllerTask?.cancel()
-                    hideControllerTask = nil
-                    setCursorHidden(false)
+                    controlsVisibility.disappear()
                     seekFeedbackHideTask?.cancel()
                     seekFeedbackHideTask = nil
                     volumeFeedbackHideTask?.cancel()
                     volumeFeedbackHideTask = nil
                     captureFeedbackHideTask?.cancel()
                     captureFeedbackHideTask = nil
-                    isControllerVisible = true
                 }
                 .onReceive(CaptureService.shared.didAddCapture) { (playerID, item) in
                     guard playerID == playerState.id else { return }
@@ -229,20 +283,23 @@
                     }
                     lastBackgroundTap = nil
                     activationTapSuppressionDeadline = nil
-                    handleWindowFocusLoss()
+                    controlsVisibility.focusLost()
                 }
                 .onReceive(
                     NotificationCenter.default.publisher(
                         for: NSApplication.didResignActiveNotification)
                 ) { _ in
-                    handleWindowFocusLoss()
+                    controlsVisibility.focusLost()
                 }
                 .onReceive(
                     NotificationCenter.default.publisher(
                         for: NSWindow.didBecomeKeyNotification)
                 ) { notification in
+                    guard notification.object as? NSWindow === playerWindow else { return }
+                    if playerState.keepsControlsVisible { controlsVisibility.appear() }
                     recordWindowActivationTap(from: notification)
                 }
+                .modifier(PlayerOperationErrorAlert(playerState: playerState))
                 .onChange(of: playerState.isRecording) { oldValue, newValue in
                     if newValue {
                         showCaptureFeedback(text: "録画開始", systemImage: "record.circle.fill")
@@ -254,25 +311,26 @@
                     guard requestID != nil else { return }
                     showVolumeFeedback()
                 }
-                .onChange(of: playerState.playbackErrorMessage) { _, newValue in
-                    guard let raw = newValue else { return }
-                    let message = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !message.isEmpty else { return }
-                    playbackErrorAlertMessage = message
-                    isPlaybackErrorAlertPresented = true
+                .onChange(of: playerState.seekFeedbackRequest?.id) {
+                    guard let request = playerState.seekFeedbackRequest else { return }
+                    showSeekFeedback(text: request.text, duration: request.duration)
                 }
                 .onAppear { syncBMLKeyMonitor() }
+                .onChange(of: controlsFocused) { syncBMLKeyMonitor() }
+                .onChange(of: characterShortcutsEnabled) { syncBMLKeyMonitor() }
                 .onChange(of: playerState.dataBroadcastSession?.status) { _, _ in
                     syncBMLKeyMonitor()
                 }
                 .onChange(of: playerState.dataBroadcastSession?.inputRequest) { _, request in
                     syncBMLKeyMonitor()
-                    if request != nil {
-                        hideControllerTask?.cancel()
-                        hideControllerTask = nil
-                        setControllerVisible(true, animated: false)
-                    } else {
-                        scheduleControllerHide()
+                    controlsVisibility.interactionStateChanged(isPresented: request != nil)
+                }
+                .onChange(of: playerState.operationErrorMessage) { _, message in
+                    controlsVisibility.interactionStateChanged(isPresented: message != nil)
+                }
+                .onChange(of: playerState.commercialSkipControl) { old, new in
+                    if playerWindow?.isKeyWindow == true && (old == .skipping || new == .skipping) {
+                        controlsVisibility.pointerMoved()
                     }
                 }
                 .onDisappear {
@@ -281,11 +339,7 @@
                     bmlRemotePanel?.close()
                     bmlRemotePanel = nil
                 }
-                .alert("再生エラー", isPresented: $isPlaybackErrorAlertPresented) {
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text(playbackErrorAlertMessage)
-                }
+
             }
             .buttonStyle(.plain)
         }
@@ -295,13 +349,15 @@
                 Spacer()
 
                 HStack(spacing: 12 * scale) {
-                    if playerState.player?.isSeekable ?? false {
+                    if playerState.showsPlaybackRewindControl {
                         Button {
                             jump(seconds: -10)
                         } label: {
                             Image(systemName: "gobackward.10")
                                 .frame(width: 20 * scale, height: 20 * scale)
                         }
+                        .disabled(!playerState.canRewindPlayback)
+                        .accessibilityLabel("10秒戻る")
                     }
 
                     Button {
@@ -311,17 +367,27 @@
                             .font(.system(size: 18 * scale, weight: .bold))
                             .frame(width: 24 * scale, height: 24 * scale)
                     }
+                    .disabled(!playerState.canTogglePlayPause)
+                    .opacity(playerState.canTogglePlayPause ? 1 : 0.4)
 
-                    if playerState.player?.isSeekable ?? false {
+                    if playerState.showsPlaybackTimeline {
                         Button {
                             jump(seconds: 10)
                         } label: {
                             Image(systemName: "goforward.10")
                                 .frame(width: 20 * scale, height: 20 * scale)
                         }
+                        .disabled(!playerState.canSeekByTime)
+                        .accessibilityLabel("10秒進む")
                     }
 
-                    if playerState.player?.isSeekable ?? false {
+                    PlayerCommercialSkipButton(playerState: playerState) { symbol in
+                        Image(systemName: symbol)
+                            .frame(width: 20 * scale, height: 20 * scale)
+                            .contentShape(Rectangle())
+                    }
+
+                    if playerState.showsPlaybackTimeline {
                         Text(displayTime.playerTimeString)
                             .font(.system(size: 12 * scale, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
@@ -346,7 +412,7 @@
                             }
                         )
                         .frame(height: 24 * scale)
-                        .disabled(!(playerState.player?.isSeekable ?? false))
+                        .playbackPositionAccessibility(playerState)
 
                         if displayDuration > 0 {
                             Text(displayDuration.playerTimeString)
@@ -363,32 +429,43 @@
                         Spacer(minLength: 0)
                     }
 
-                    Button {
-                        playerState.toggleMute()
-                        showVolumeFeedback()
-                    } label: {
-                        Image(
-                            systemName: playerState.isMuted
-                                ? "speaker.slash.fill" : "speaker.wave.2.fill"
-                        )
-                        .frame(width: 20 * scale, height: 20 * scale)
+                    if playerState.showsReturnToLive {
+                        PlayerDVRReturnMenu(playerState: playerState)
                     }
 
-                    PlayerSlider(
-                        value: Binding(
+                    if playerState.supportsPlayerVolume {
+                        Button {
+                            playerState.toggleMute()
+                            showVolumeFeedback()
+                        } label: {
+                            Image(
+                                systemName: playerState.isMuted
+                                    ? "speaker.slash.fill" : "speaker.wave.2.fill"
+                            )
+                            .frame(width: 20 * scale, height: 20 * scale)
+                        }
+                        .accessibilityLabel(playerState.isMuted ? "ミュート解除" : "ミュート")
+
+                        let volume = Binding(
                             get: { Double(playerState.volume) },
                             set: {
                                 playerState.setVolume(Float($0))
                                 showVolumeFeedback()
                             }
-                        ),
-                        range: 0...200,
-                        scale: scale,
-                        snapsToMidpoint: true
-                    )
-                    .frame(width: 120 * scale, height: 24 * scale)
-                    .opacity(playerState.isMuted ? 0.45 : 1)
-
+                        )
+                        PlayerSlider(
+                            value: volume,
+                            range: 0...200,
+                            scale: scale,
+                            snapsToMidpoint: true
+                        )
+                        .frame(width: 120 * scale, height: 24 * scale)
+                        .opacity(playerState.isMuted ? 0.45 : 1)
+                        .accessibilityRepresentation {
+                            Slider(value: volume, in: 0...200, step: 10) { Text("音量") }
+                                .accessibilityValue("\(Int(playerState.volume.rounded()))パーセント")
+                        }
+                    }
                     if playerState.isPipAvailable {
                         Button {
                             playerState.togglePip()
@@ -442,15 +519,20 @@
                             .frame(width: 20 * scale, height: 20 * scale)
                     }
 
-                    Button {
-                        playerState.toggleRecording()
-                    } label: {
-                        Image(
-                            systemName: playerState.isRecording
-                                ? "record.circle.fill" : "record.circle"
-                        )
-                        .foregroundStyle(playerState.isRecording ? .red : .primary)
-                        .frame(width: 20 * scale, height: 20 * scale)
+                    if playerState.supportsRecording {
+                        Button {
+                            playerState.toggleRecording()
+                        } label: {
+                            Image(
+                                systemName: playerState.isRecording
+                                    ? "record.circle.fill" : "record.circle"
+                            )
+                            .foregroundStyle(playerState.isRecording ? .red : .primary)
+                            .frame(width: 20 * scale, height: 20 * scale)
+                        }
+                        .disabled(!playerState.canToggleRecording)
+                        .accessibilityLabel(playerState.isRecording ? "録画を停止" : "録画を開始")
+                        .help(playerState.recordingActionHelp)
                     }
 
                     DetachedPlayerOptionsMenu(
@@ -463,7 +545,7 @@
                 .padding(.horizontal, 12 * scale)
                 .padding(.vertical, 8 * scale)
                 .background(playerControlBackground(scale: scale))
-                .onHover(perform: handleBottomControllerHover)
+                .onHover(perform: controlsVisibility.bottomControllerHoverChanged)
                 .padding(8 * scale)
             }
             .contextMenu {
@@ -475,14 +557,19 @@
         }
 
         private func playerControlBackground(scale: CGFloat) -> some View {
-            RoundedRectangle(cornerRadius: 8 * scale, style: .continuous)
-                .fill(.ultraThinMaterial)
+            let material: Material =
+                contrast == .increased || reduceTransparency ? .regular : .ultraThin
+            return RoundedRectangle(cornerRadius: 8 * scale, style: .continuous)
+                .fill(material)
         }
 
         private var playbackLoadingIndicator: some View {
             ProgressView()
                 .tint(.white)
                 .controlSize(.regular)
+                .shadow(color: .black.opacity(0.65), radius: 2, y: 1)
+                .padding(10)
+                .background(MediaControlBackground.overVideo, in: Circle())
                 .allowsHitTesting(false)
                 .accessibilityLabel("動画を読み込み中")
                 .transition(.opacity)
@@ -494,7 +581,8 @@
         @ViewBuilder
         private func bmlReceivingOverlay(scale: CGFloat) -> some View {
             let indicator =
-                isBMLReceivingIndicatorEnabled ? playerState.bmlReceivingIndicator : nil
+                appModel.showsDataBroadcastReceivingIndicator
+                ? playerState.bmlReceivingIndicator : nil
             VStack {
                 Spacer()
                 HStack {
@@ -520,23 +608,6 @@
             .allowsHitTesting(false)
         }
 
-        /// The rect (in `videoGeo`-local points) the video should occupy. BML's
-        /// `videochanged` rect is reported in the same point space as the BML
-        /// WKWebView, which is itself sized to fill `videoGeo` 1:1 - so it's
-        /// usable here without any extra scaling. Falls back to full-bleed when
-        /// there's no active plane rect (overlay hidden, `invisible` state, or
-        /// no session).
-        private func bmlVideoFrame(in size: CGSize) -> CGRect {
-            let fullFrame = CGRect(origin: .zero, size: size)
-            guard playerState.bmlContentVisible,
-                let session = playerState.dataBroadcastSession,
-                let rect = session.videoRect
-            else {
-                return fullFrame
-            }
-            return rect
-        }
-
         private func toggleBMLRemotePanel() {
             if let panel = bmlRemotePanel {
                 bmlRemotePanel = nil
@@ -559,11 +630,13 @@
             // otherwise. Torn down during text input so typing reaches the field.
             // The dボタン itself goes through the native button/shortcut
             // (pressBMLDataButton) and works regardless of this monitor.
-            guard let session = playerState.dataBroadcastSession,
+            guard !controlsFocused, let session = playerState.dataBroadcastSession,
                 session.status == .active,
                 session.inputRequest == nil
             else { return }
-            let monitor = BMLKeyMonitor(session: session, targetWindow: { playerWindow })
+            let monitor = BMLKeyMonitor(
+                session: session, characterShortcutsEnabled: characterShortcutsEnabled,
+                targetWindow: { playerWindow })
             monitor.start()
             bmlKeyMonitor = monitor
         }
@@ -586,6 +659,10 @@
             activationTapSuppressionDeadline = nil
         }
 
+        private func characterShortcut(_ key: KeyEquivalent) -> KeyboardShortcut? {
+            characterShortcutsEnabled ? KeyboardShortcut(key, modifiers: []) : nil
+        }
+
         /// 全キーボードショートカットの置き場。コントロールバーのボタンには
         /// 付けない: controllerOverlayは自動非表示で.opacity(0)になり、SwiftUIは
         /// opacity 0のビューのkeyboardShortcutを無効化するため、コントロールが
@@ -594,173 +671,85 @@
         private var keyboardShortcuts: some View {
             Group {
                 Button("") { playerState.togglePlayPause() }
+                    .disabled(!playerState.canTogglePlayPause)
                     .buttonStyle(.plain)
-                    .keyboardShortcut("p", modifiers: [])
+                    .keyboardShortcut(characterShortcut("p"))
 
                 Button("") { playerState.togglePlayPause() }
+                    .disabled(!playerState.canTogglePlayPause)
                     .buttonStyle(.plain)
-                    .keyboardShortcut(.space, modifiers: [])
+                    .keyboardShortcut(playerState.playbackNavigationShortcut(.space))
 
                 Button("") { jump(seconds: -10) }
                     .buttonStyle(.plain)
-                    .keyboardShortcut(.leftArrow, modifiers: [])
+                    .keyboardShortcut(playerState.playbackNavigationShortcut(.leftArrow))
+                    .disabled(!playerState.canRewindPlayback)
 
                 Button("") { jump(seconds: 10) }
                     .buttonStyle(.plain)
-                    .keyboardShortcut(.rightArrow, modifiers: [])
+                    .keyboardShortcut(playerState.playbackNavigationShortcut(.rightArrow))
+                    .disabled(!playerState.canSeekByTime)
 
-                Button("") {
-                    playerState.setVolume(playerState.volume + 5)
-                    showVolumeFeedback()
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.upArrow, modifiers: [])
+                if playerState.supportsPlayerVolume {
+                    Button("") {
+                        playerState.setVolume(playerState.volume + 5)
+                        showVolumeFeedback()
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(playerState.playbackNavigationShortcut(.upArrow))
 
-                Button("") {
-                    playerState.setVolume(playerState.volume - 5)
-                    showVolumeFeedback()
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.downArrow, modifiers: [])
+                    Button("") {
+                        playerState.setVolume(playerState.volume - 5)
+                        showVolumeFeedback()
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(playerState.playbackNavigationShortcut(.downArrow))
 
-                Button("") {
-                    playerState.toggleMute()
-                    showVolumeFeedback()
+                    Button("") {
+                        playerState.toggleMute()
+                        showVolumeFeedback()
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(characterShortcut("m"))
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut("m", modifiers: [])
 
                 Button("") {
                     playerState.setSubtitleEnabled(!playerState.isSubtitleEnabled)
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut("t", modifiers: [])
+                .keyboardShortcut(characterShortcut("t"))
 
                 Button("") { playerState.pressBMLDataButton() }
                     .buttonStyle(.plain)
-                    .keyboardShortcut("d", modifiers: [])
+                    .keyboardShortcut(characterShortcut("d"))
 
                 Button("") { playerState.takeCapture() }
                     .buttonStyle(.plain)
                     .keyboardShortcut("s", modifiers: .command)
 
-                Button("") { playerState.toggleRecording() }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut("r", modifiers: .command)
+                if playerState.supportsRecording {
+                    Button("") { playerState.toggleRecording() }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("r", modifiers: .command)
+                        .disabled(!playerState.canToggleRecording)
+                }
             }
             .opacity(0.001)
             .allowsHitTesting(false)
         }
 
         private func jump(seconds: Double) {
-            playerState.skip(by: seconds)
+            guard playerState.skip(by: seconds) else { return }
             showSeekFeedback(for: seconds)
-        }
-
-        private func scheduleControllerHide() {
-            hideControllerTask?.cancel()
-            guard !isPointerOverController else {
-                hideControllerTask = nil
-                return
-            }
-            let task = DispatchWorkItem {
-                guard !isPointerOverController else { return }
-                setControllerVisible(false, animated: true)
-            }
-            hideControllerTask = task
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0, execute: task)
-        }
-
-        private func handleBottomControllerHover(_ isHovering: Bool) {
-            isPointerOverBottomController = isHovering
-            if isHovering {
-                hideControllerTask?.cancel()
-                hideControllerTask = nil
-            } else if isControllerVisible {
-                scheduleControllerHide()
-            }
-        }
-
-        private var isPointerOverController: Bool {
-            isPointerOverBottomController || isPointerOverTitlebar
-        }
-
-        private func handleWindowFocusLoss() {
-            hideControllerTask?.cancel()
-            hideControllerTask = nil
-            isPointerOverBottomController = false
-            setControllerVisible(false, animated: true, manageCursor: false)
-            setCursorHidden(false)
-        }
-
-        private func handleTitlebarHover(_ isHovered: Bool) {
-            if isHovered {
-                hideControllerTask?.cancel()
-                hideControllerTask = nil
-                setControllerVisible(true, animated: true)
-            } else if let playerWindow, !playerWindow.frame.contains(NSEvent.mouseLocation) {
-                handleWindowHover(.ended)
-            } else if isControllerVisible {
-                scheduleControllerHide()
-            }
         }
 
         private func handleWindowHover(_ phase: HoverPhase) {
             switch phase {
             case .active:
-                setControllerVisible(true, animated: true)
-                scheduleControllerHide()
+                controlsVisibility.pointerMoved()
             case .ended:
-                guard !PlayerTitlebarVisibility_macOS.containsPointer(in: playerWindow) else {
-                    return
-                }
-                hideControllerTask?.cancel()
-                hideControllerTask = nil
-                isPointerOverBottomController = false
-                setControllerVisible(false, animated: true, manageCursor: false)
-                setCursorHidden(false)
+                controlsVisibility.pointerExited()
             }
-        }
-
-        private func setControllerVisible(
-            _ visible: Bool, animated: Bool, manageCursor: Bool = true
-        ) {
-            if animated {
-                withAnimation(.easeInOut(duration: 0.22)) {
-                    isControllerVisible = visible
-                }
-            } else {
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    isControllerVisible = visible
-                }
-            }
-            if manageCursor {
-                setCursorHidden(!visible)
-            }
-        }
-
-        private func setCursorHidden(_ hidden: Bool) {
-            guard hidden != isCursorHidden else { return }
-            if hidden {
-                let mouseLocation = NSEvent.mouseLocation
-                guard NSApp.isActive,
-                    let playerWindow, playerWindow.isVisible, playerWindow.isKeyWindow,
-                    playerWindow.attachedSheet == nil, NSApp.modalWindow == nil,
-                    playerState.dataBroadcastSession?.inputRequest == nil,
-                    !isPointerOverController,
-                    !PlayerTitlebarVisibility_macOS.containsPointer(in: playerWindow),
-                    playerWindow.frame.contains(mouseLocation),
-                    NSWindow.windowNumber(at: mouseLocation, belowWindowWithWindowNumber: 0)
-                        == playerWindow.windowNumber
-                else { return }
-
-                NSCursor.hide()
-            } else {
-                NSCursor.unhide()
-            }
-            isCursorHidden = hidden
         }
 
         private func handleBackgroundTap(at location: CGPoint) {
@@ -802,7 +791,7 @@
             guard let window = notification.object as? NSWindow,
                 window === playerWindow,
                 NSEvent.pressedMouseButtons & 1 != 0,
-                !isPointerOverBottomController,
+                !controlsVisibility.isPointerOverBottomController,
                 playerState.dataBroadcastSession?.inputRequest == nil,
                 !isPointerOverStandardWindowButton(in: window)
             else { return }
@@ -835,13 +824,6 @@
             } else {
                 return "speaker.wave.2.fill"
             }
-        }
-
-        private var playbackErrorBannerText: String? {
-            guard let raw = playerState.playbackErrorMessage else { return nil }
-            let message = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !message.isEmpty else { return nil }
-            return message
         }
 
         private var feedbackOverlayTransition: AnyTransition {
@@ -891,11 +873,12 @@
             .padding(.horizontal, 16 * scale)
             .padding(.vertical, 8 * scale)
             .frame(minHeight: 34 * scale)
+            .background(MediaControlBackground.overVideo, in: Capsule())
             .shadow(color: .black.opacity(0.28), radius: 4, y: 1)
 
             if #available(macOS 26, *) {
                 label
-                    .glassEffect(.regular.tint(.black.opacity(0.18)), in: .capsule)
+                    .glassEffect(.regular, in: .capsule)
             } else {
                 label
                     .background(.ultraThinMaterial, in: Capsule())
@@ -933,26 +916,14 @@
             }
         }
 
-        @ViewBuilder
-        private func playbackErrorOverlay(scale: CGFloat) -> some View {
-            if let message = playbackErrorBannerText {
-                ContentUnavailableView {
-                    Label("再生エラー", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.center)
-                }
-                .padding(24 * scale)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .allowsHitTesting(false)
-            }
-        }
-
         private func showSeekFeedback(for delta: Double) {
             guard abs(delta) >= 0.5 else { return }
             let sign = delta > 0 ? "+" : "−"
-            seekFeedbackText = "\(sign)\(Int(abs(delta).rounded()))秒"
+            showSeekFeedback(text: "\(sign)\(Int(abs(delta).rounded()))秒", duration: 0.8)
+        }
+
+        private func showSeekFeedback(text: String, duration: TimeInterval) {
+            seekFeedbackText = text
             seekFeedbackHideTask?.cancel()
             withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
                 isSeekFeedbackVisible = true
@@ -963,16 +934,12 @@
                 }
             }
             seekFeedbackHideTask = task
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: task)
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: task)
         }
 
         private func finishSeek() {
             if playerState.isScrubbing, let seekValue = playerState.scrubPosition {
-                if displayDuration > 0 {
-                    playerState.seek(toTime: displayTime)
-                } else {
-                    playerState.seek(to: seekValue)
-                }
+                playerState.seek(to: seekValue)
             }
             _ = playerState.endScrubbing()
         }
@@ -997,6 +964,7 @@
         }
 
         private func showCaptureFeedback(text: String, systemImage: String) {
+            AccessibilityNotification.Announcement(text).post()
             captureFeedbackText = text
             captureFeedbackSystemImage = systemImage
             captureFeedbackHideTask?.cancel()
@@ -1046,10 +1014,11 @@
             let menu = NSMenu()
             menu.autoenablesItems = false
 
-            if playerState.player?.isSeekable ?? false {
+            let rates = playerState.playbackRateOptions
+            if !rates.isEmpty {
                 let rateMenu = NSMenu()
                 let currentRate = playerState.playbackRate
-                for rate in PlayerPlaybackOptionCatalog.rateOptions {
+                for rate in rates {
                     let item = ClosureMenuItem(
                         title: PlayerPlaybackOptionCatalog.rateLabel(rate)
                     ) { [playerState] in
@@ -1098,27 +1067,54 @@
             }
             menu.addItem(submenuItem(title: "音声トラック", submenu: audioMenu))
 
-            #if DEBUG
-                let stereoMenu = NSMenu()
-                for mode in PlayerAudioStereoMode.allCases {
-                    let item = ClosureMenuItem(title: mode.displayName) { [playerState] in
-                        playerState.selectAudioStereoMode(mode)
+            let audioOutputOptions = playerState.kirinoAudioOutputOptions
+            if audioOutputOptions.count > 1 {
+                let outputMenu = NSMenu()
+                outputMenu.autoenablesItems = false
+                for output in audioOutputOptions {
+                    let item = ClosureMenuItem(title: output.displayName) { [playerState] in
+                        playerState.selectKirinoAudioOutput(output)
                     }
-                    item.state = playerState.selectedAudioStereoMode == mode ? .on : .off
-                    stereoMenu.addItem(item)
+                    item.state = playerState.selectedKirinoAudioOutput == output ? .on : .off
+                    outputMenu.addItem(item)
                 }
-                menu.addItem(submenuItem(title: "ステレオモード", submenu: stereoMenu))
-            #endif
-
-            let mixMenu = NSMenu()
-            for mode in PlayerAudioMixMode.allCases {
-                let item = ClosureMenuItem(title: mode.displayName) { [playerState] in
-                    playerState.selectAudioMixMode(mode)
-                }
-                item.state = playerState.selectedAudioMixMode == mode ? .on : .off
-                mixMenu.addItem(item)
+                let item = submenuItem(title: "音声出力", submenu: outputMenu)
+                item.isEnabled = playerState.canChangeKirinoAudioOutput
+                menu.addItem(item)
             }
-            menu.addItem(submenuItem(title: "音声ミックスモード", submenu: mixMenu))
+
+            if playerState.supportsVLCPlaybackOptions {
+                #if DEBUG
+                    let stereoMenu = NSMenu()
+                    for mode in PlayerAudioStereoMode.allCases {
+                        let item = ClosureMenuItem(title: mode.displayName) { [playerState] in
+                            playerState.selectAudioStereoMode(mode)
+                        }
+                        item.state = playerState.selectedAudioStereoMode == mode ? .on : .off
+                        stereoMenu.addItem(item)
+                    }
+                    menu.addItem(submenuItem(title: "ステレオモード", submenu: stereoMenu))
+                #endif
+
+                let mixMenu = NSMenu()
+                for mode in PlayerAudioMixMode.allCases {
+                    let item = ClosureMenuItem(title: mode.displayName) { [playerState] in
+                        playerState.selectAudioMixMode(mode)
+                    }
+                    item.state = playerState.selectedAudioMixMode == mode ? .on : .off
+                    mixMenu.addItem(item)
+                }
+                menu.addItem(submenuItem(title: "音声ミックスモード", submenu: mixMenu))
+            }
+
+            if playerState.showsDVRReceptionRecovery {
+                let item = ClosureMenuItem(title: "DVR受信を再開…") { [playerState] in
+                    playerState.requestDVRReceptionRestart()
+                }
+                item.isEnabled = playerState.canRestartDVRReception
+                item.toolTip = "過去バッファを消去して受信を再開します。DVR再生中はライブへ戻ってください。"
+                menu.addItem(item)
+            }
 
             menu.addItem(
                 ClosureMenuItem(title: "再読み込み") { [playerState] in
@@ -1258,59 +1254,6 @@
         }
     }
 
-    private struct PlayerPointerTrackingView_macOS: NSViewRepresentable {
-        let onHover: (HoverPhase) -> Void
-
-        func makeNSView(context: Context) -> PlayerPointerTrackingNSView_macOS {
-            let view = PlayerPointerTrackingNSView_macOS()
-            view.onHover = onHover
-            return view
-        }
-
-        func updateNSView(_ view: PlayerPointerTrackingNSView_macOS, context: Context) {
-            view.onHover = onHover
-        }
-
-        static func dismantleNSView(_ view: PlayerPointerTrackingNSView_macOS, coordinator: ()) {
-            view.invalidate()
-        }
-    }
-
-    private final class PlayerPointerTrackingNSView_macOS: NSView {
-        var onHover: ((HoverPhase) -> Void)?
-        private var pointerTrackingArea: NSTrackingArea?
-
-        override var isFlipped: Bool { true }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            if let pointerTrackingArea { removeTrackingArea(pointerTrackingArea) }
-            let area = NSTrackingArea(
-                rect: .zero,
-                options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                owner: self, userInfo: nil
-            )
-            pointerTrackingArea = area
-            addTrackingArea(area)
-        }
-
-        override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-
-        override func mouseMoved(with event: NSEvent) {
-            onHover?(.active(convert(event.locationInWindow, from: nil)))
-        }
-
-        override func mouseExited(with event: NSEvent) { onHover?(.ended) }
-
-        func invalidate() {
-            onHover = nil
-            if let pointerTrackingArea { removeTrackingArea(pointerTrackingArea) }
-            pointerTrackingArea = nil
-        }
-    }
-
     #Preview("Detached Player Controls") {
         DetachedPlayerOverlayPreview()
             .frame(width: 1280, height: 720)
@@ -1320,6 +1263,7 @@
     private struct DetachedPlayerOverlayPreview: View {
         @State private var playerState = Self.makePlayerState()
         @State private var isAlwaysOnTop = false
+        @State private var controlsVisibility = PlayerControlsVisibility_macOS()
         private let appModel = AppModel.shared
 
         var body: some View {
@@ -1328,7 +1272,7 @@
                 appModel: appModel,
                 pluginStore: appModel.pluginStore,
                 isAlwaysOnTop: $isAlwaysOnTop,
-                isControllerVisible: .constant(true),
+                controlsVisibility: controlsVisibility,
                 isPointerOverTitlebar: false,
                 playerWindowReference: WindowReference_macOS(),
                 onToggleFullscreen: {}

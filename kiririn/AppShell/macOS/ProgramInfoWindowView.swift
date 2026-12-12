@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ProgramInfoWindowView_macOS: View {
+    static let icon = "newspaper"
+
     @Environment(AppModel.self) private var appModel
 
     var body: some View {
@@ -19,7 +21,7 @@ struct ProgramInfoWindowView_macOS: View {
                 } else {
                     ContentUnavailableView(
                         "番組情報がありません",
-                        systemImage: "info.circle",
+                        systemImage: Self.icon,
                         description: Text("フォーカス中のプレイヤーに番組情報があれば、ここに表示されます")
                     )
                     .id(playerState.id)

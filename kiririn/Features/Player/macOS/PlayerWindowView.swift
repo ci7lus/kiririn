@@ -15,7 +15,7 @@
         @State private var playerWindowReference = WindowReference_macOS()
         @State private var isAlwaysOnTop = false
         @State private var titlebarController = PlayerTitlebarController_macOS()
-        @State private var isControllerVisible = true
+        @State private var controlsVisibility = PlayerControlsVisibility_macOS()
         @State private var isPointerOverTitlebar = false
         @State private var volumeFeedbackRequestID: UUID?
         @State private var restorationWaitTask: Task<Void, Never>?
@@ -23,13 +23,13 @@
 
         var body: some View {
             ZStack {
-                if playerState.player != nil {
+                if playerState.hasActivePlaybackEngine {
                     DetachedPlayerOverlayView_macOS(
                         playerState: playerState,
                         appModel: appModel,
                         pluginStore: appModel.pluginStore,
                         isAlwaysOnTop: $isAlwaysOnTop,
-                        isControllerVisible: $isControllerVisible,
+                        controlsVisibility: controlsVisibility,
                         isPointerOverTitlebar: isPointerOverTitlebar,
                         playerWindowReference: playerWindowReference,
                         volumeFeedbackRequestID: volumeFeedbackRequestID,
@@ -60,7 +60,7 @@
             .onChange(of: titlebarContent) { _, newValue in
                 titlebarController.update(newValue)
             }
-            .onChange(of: isControllerVisible) { _, newValue in
+            .onChange(of: controlsVisibility.isVisible) { _, newValue in
                 titlebarController.setControlsVisible(newValue)
             }
             .onChange(of: playerState.currentPlayable?.id) { oldID, newID in
@@ -120,6 +120,7 @@
                 }
                 restorationWaitTask?.cancel()
                 restorationWaitTask = nil
+                controlsVisibility.disappear()
                 titlebarController.detach()
                 playerWindowReference.window = nil
                 if playerState.currentPlayable != nil {
@@ -144,10 +145,23 @@
                     appModel.focusedPlayerID = playerState.id
                     openWindow(id: AppWindowID.programInfo.rawValue)
                 } label: {
-                    Label("番組情報", systemImage: "info.circle")
+                    Label("番組情報", systemImage: ProgramInfoWindowView_macOS.icon)
                 }
                 .labelStyle(.iconOnly)
                 .help("番組情報を開く")
+
+                if playerState.kirinoEngine != nil {
+                    Button {
+                        appModel.focusedPlayerID = playerState.id
+                        openWindow(id: AppWindowID.mediaInfo.rawValue)
+                    } label: {
+                        Label(
+                            MediaInfoWindowView_macOS.title,
+                            systemImage: MediaInfoWindowView_macOS.icon)
+                    }
+                    .labelStyle(.iconOnly)
+                    .help(MediaInfoWindowView_macOS.title)
+                }
             }
         }
 
@@ -236,11 +250,17 @@
             if playerWindow !== window {
                 playerWindowReference.window = window
             }
+            controlsVisibility.attach(to: window) { [weak state = playerState] in
+                PlayerControlsVisibility_macOS.InteractionState(
+                    hasInputRequest: state?.dataBroadcastSession?.inputRequest != nil,
+                    hasOperationError: state?.operationErrorMessage != nil
+                )
+            }
             titlebarController.update(titlebarContent)
             titlebarController.attach(to: window) { [hover = $isPointerOverTitlebar] isHovered in
                 hover.wrappedValue = isHovered
             }
-            titlebarController.setControlsVisible(isControllerVisible)
+            titlebarController.setControlsVisible(controlsVisibility.isVisible)
             applyWindowSizing(window: window)
             applyWindowLevel(window: window, isAlwaysOnTop: isAlwaysOnTop)
         }
