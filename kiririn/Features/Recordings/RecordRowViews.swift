@@ -120,7 +120,6 @@ struct RecordRowView: View {
                             Circle().fill(.red).frame(width: 6, height: 6)
                             Text("録画中")
                                 .font(.caption2)
-                                .foregroundStyle(.red)
                         }
                     }
 
@@ -167,23 +166,18 @@ struct RecordRowView: View {
             formattedDate = value
         }
         .contextMenu {
+            if playbackPosition != nil, let playableID = record.playableID {
+                ResetPlaybackPositionMenuItem(playableID: playableID)
+            }
             if isLocalSaveInProgress, let onCancelDownload {
                 Button(role: .destructive, action: onCancelDownload) {
-                    Label {
-                        Text("ダウンロードをキャンセル")
-                    } icon: {
-                        accentMenuIcon(systemName: "xmark.circle")
-                    }
+                    Label("ダウンロードをキャンセル", systemImage: "xmark.circle")
                 }
             } else {
                 Button {
                     RecordDownloadManager.shared.downloadRecord(record, manager: manager)
                 } label: {
-                    Label {
-                        Text("ダウンロード")
-                    } icon: {
-                        accentMenuIcon(systemName: "arrow.down.circle")
-                    }
+                    Label("ダウンロード", systemImage: "arrow.down.circle")
                 }
             }
         }
@@ -222,11 +216,7 @@ struct RecordDownloadRowView: View {
                 downloadingRow
                     .contextMenu {
                         Button(role: .destructive, action: onCancel) {
-                            Label {
-                                Text("キャンセル")
-                            } icon: {
-                                accentMenuIcon(systemName: "xmark.circle")
-                            }
+                            Label("キャンセル", systemImage: "xmark.circle")
                         }
                     }
             } else if item.downloadState == .downloaded {
@@ -360,13 +350,12 @@ struct RecordDownloadRowView: View {
                     Text(item.downloadState == .downloading ? "ダウンロード中断" : "ダウンロード失敗")
                 }
                 .font(.caption)
-                .foregroundStyle(.red)
 
                 if let msg = item.downloadErrorMessage {
                     Text(msg)
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(2)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -377,14 +366,31 @@ struct RecordDownloadRowView: View {
 
     @ViewBuilder
     private var contextMenuItems: some View {
+        if playbackPosition != nil {
+            ResetPlaybackPositionMenuItem(playableID: item.playableID)
+        }
+
         localRecordRevealContextMenuItem(for: item)
 
         Button(role: .destructive, action: onDelete) {
-            Label {
-                Text("削除")
-            } icon: {
-                accentMenuIcon(systemName: "trash")
+            Label("削除", systemImage: "trash")
+        }
+    }
+}
+
+private struct ResetPlaybackPositionMenuItem: View {
+    let playableID: String
+
+    var body: some View {
+        Button {
+            let app = AppModel.shared
+            guard let cacheStore = app.cacheStore else { return }
+            for player in app.activePlayerStates {
+                player.discardPendingPlaybackPosition(for: playableID)
             }
+            cacheStore.setPlaybackPosition(nil, for: playableID)
+        } label: {
+            Label("視聴位置をリセットする", systemImage: "arrow.counterclockwise")
         }
     }
 }

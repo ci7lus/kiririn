@@ -82,21 +82,13 @@ struct RecordsListView: View {
                             Button {
                                 showingFilePicker = true
                             } label: {
-                                Label {
-                                    Text("ファイルから再生")
-                                } icon: {
-                                    accentMenuIcon(systemName: "doc")
-                                }
+                                Label("ファイルから再生", systemImage: "doc")
                             }
                             Button {
                                 urlInputText = ""
                                 showingURLInput = true
                             } label: {
-                                Label {
-                                    Text("URLから再生")
-                                } icon: {
-                                    accentMenuIcon(systemName: "link")
-                                }
+                                Label("URLから再生", systemImage: "link")
                             }
                         } label: {
                             Image(systemName: "plus")

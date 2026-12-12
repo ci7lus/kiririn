@@ -297,6 +297,7 @@ struct RecordDownloadView: View {
 
     private let recordDownloadManager = RecordDownloadManager.shared
     @State private var playbackPositionById: [String: Float] = [:]
+    @State private var positionLoadToken: Int?
     @State private var deletingRecordIDs: Set<String> = []
     #if os(macOS)
         @Environment(\.openWindow) private var openWindow
@@ -358,18 +359,26 @@ struct RecordDownloadView: View {
                 searchText: $searchText
             )
         )
-        .onChange(of: AppModel.shared.cacheStore?.playbackPositionSaveToken) { _, _ in
-            applyPlaybackPositionUpdateFromCacheStore()
-        }
         .onChange(of: refreshTrigger) { _, _ in
             Task {
                 await recordDownloadManager.reloadLocalRecords()
                 await loadPlaybackPositions()
             }
         }
-        .task {
+        .task(id: AppModel.shared.cacheStore?.playbackPositionSaveToken) {
             if recordDownloadManager.localRecords.isEmpty {
                 await recordDownloadManager.reloadLocalRecords()
+            }
+            if let cache = AppModel.shared.cacheStore, let positionLoadToken,
+                positionLoadToken &+ 1 == cache.playbackPositionSaveToken,
+                let entry = cache.lastSavedPlaybackPosition
+            {
+                for item in recordDownloadManager.localRecords
+                where item.playableID == entry.playableID {
+                    playbackPositionById[item.id] = entry.position
+                }
+                self.positionLoadToken = cache.playbackPositionSaveToken
+                return
             }
             await loadPlaybackPositions()
         }
@@ -402,7 +411,9 @@ struct RecordDownloadView: View {
     }
 
     private func loadPlaybackPositions() async {
-        guard let cacheStore = AppModel.shared.cacheStore else { return }
+        guard !Task.isCancelled, let cacheStore = AppModel.shared.cacheStore else { return }
+        let token = cacheStore.playbackPositionSaveToken
+        positionLoadToken = nil
         let downloadedItems = recordDownloadManager.localRecords.filter {
             $0.downloadState == .downloaded
         }
@@ -416,26 +427,13 @@ struct RecordDownloadView: View {
                 }
             }
             for await (itemId, position) in group {
-                if let position {
-                    playbackPositionById[itemId] = position
+                guard !Task.isCancelled, cacheStore.playbackPositionSaveToken == token else {
+                    group.cancelAll()
+                    return
                 }
+                playbackPositionById[itemId] = position
             }
-        }
-    }
-
-    private func applyPlaybackPositionUpdateFromCacheStore() {
-        guard let entry = AppModel.shared.cacheStore?.lastSavedPlaybackPosition else { return }
-        guard
-            let item = recordDownloadManager.localRecords.first(where: {
-                $0.playableID == entry.playableID
-            })
-        else {
-            return
-        }
-        if let position = entry.position {
-            playbackPositionById[item.id] = position
-        } else {
-            playbackPositionById.removeValue(forKey: item.id)
+            positionLoadToken = token
         }
     }
 }
