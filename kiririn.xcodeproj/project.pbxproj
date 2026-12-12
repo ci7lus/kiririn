@@ -78,9 +78,11 @@
 				Features/Capture/macOS/ShortcutRecorderView.swift = (macos, );
 				Features/Player/DataBroadcast/BMLKeyMonitor.swift = (macos, );
 				Features/Player/PlayerOverlayView.swift = (ios, );
+				Features/Player/iOS/PlatformPlaybackAudioSession.swift = (ios, );
 				Features/Player/macOS/BMLRemotePanelController.swift = (macos, );
 				Features/Player/macOS/DetachedPlayerOverlayView.swift = (macos, );
 				Features/Player/macOS/GeometrySafeVLCVideoView.swift = (macos, );
+				Features/Player/macOS/PlatformPlaybackAudioSession.swift = (macos, );
 				Features/Player/macOS/PlayerWindowView.swift = (macos, );
 				Features/Plugin/iOS/PluginEditableList.swift = (ios, );
 				Features/Plugin/macOS/PluginSelectionList.swift = (macos, );
