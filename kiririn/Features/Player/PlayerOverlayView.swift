@@ -1214,11 +1214,12 @@ struct PlayerOverlayView_iOS: View {
                         ScrollView {
                             BMLRemoteControlView(
                                 playerState: playerState,
-                                layout: .touch
+                                layout: .touch,
+                                verticalSpacing: 4
                             )
                             .padding(.horizontal)
-                            .padding(.top, 24)
-                            .padding(.bottom, collapsedBarReservedBottomHeight / 2)
+                            .padding(.top, 8)
+                            .padding(.bottom, collapsedBarReservedBottomHeight)
                         }
                         .scrollIndicators(.hidden)
                         .navigationBarTitleDisplayMode(.inline)
