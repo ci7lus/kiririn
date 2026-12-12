@@ -13,6 +13,7 @@ module.exports = {
     bml: "./src/index.ts",
     html5: "./src/html5.ts",
     "hybridcast-host": ["./src/hybridcast-broadcast-plane.js", "./src/hybridcast-host.js"],
+    "hybridcast-receiver": "./src/hybridcast-receiver.ts",
   },
   output: {
     path: path.resolve(__dirname, "dist"),
