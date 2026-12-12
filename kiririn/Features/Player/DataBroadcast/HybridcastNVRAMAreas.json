@@ -1,0 +1,5 @@
+[
+  { "prefix": "group", "namespace": "affiliation_id", "first": 0, "last": 63, "size": 64 },
+  { "prefix": "local", "namespace": "original_network_id", "first": 0, "last": 63, "size": 64 },
+  { "prefix": "local_web", "namespace": "original_network_id", "first": 0, "last": 31, "size": 64 }
+]
