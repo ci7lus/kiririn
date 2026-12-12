@@ -55,6 +55,13 @@ nonisolated struct PlayerAudioTrackSelection: Hashable, Sendable {
 
     static func current(
         track: PlayerAudioTrack,
+        dualMonoRole: DualMonoRole
+    ) -> Self {
+        Self(track: track, kind: track.isDualMono ? .dualMono(dualMonoRole) : .regular)
+    }
+
+    static func current(
+        track: PlayerAudioTrack,
         stereoMode: PlayerAudioStereoMode
     ) -> Self {
         guard track.isDualMono else {
