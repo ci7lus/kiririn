@@ -12,10 +12,6 @@ nonisolated enum BMLReceivingIndicator: Equatable {
 
     /// どちらの表示を出すか(出さないならnil)を決める。
     ///
-    /// コンテンツ表示中だけでなく`isPresentationPending`も対象にするのが要点で、
-    /// 選局後に初めてdボタンを押したときは起動文書のモジュール取得が終わるまで
-    /// コンテンツが出ない - コンテンツ表示中だけを条件にすると、いちばん待たされる
-    /// 初回読み込みでこそ何も出ないことになる。
     /// 両方進行中なら実機と同様に通信中を優先。
     static func current(
         isContentVisible: Bool,

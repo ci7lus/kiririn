@@ -25,14 +25,19 @@ struct StoreBehaviorTests {
         #expect(DataBroadcastSettings.postalCode(in: defaults) == "0123456")
     }
 
-    @Test func dataBroadcastReceivingIndicatorDefaultsToOn() {
+    @Test func dataBroadcastSettingsKeepInternetAccessIndependent() {
         let (defaults, suiteName) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
+        #expect(!DataBroadcastSettings.isEnabled(in: defaults))
         #expect(DataBroadcastSettings.receivingIndicatorEnabled(in: defaults))
+        #expect(!DataBroadcastSettings.internetAccessEnabled(in: defaults))
 
+        defaults.set(true, forKey: DataBroadcastSettings.enabledKey)
         defaults.set(false, forKey: DataBroadcastSettings.receivingIndicatorKey)
+        #expect(DataBroadcastSettings.isEnabled(in: defaults))
         #expect(!DataBroadcastSettings.receivingIndicatorEnabled(in: defaults))
+        #expect(!DataBroadcastSettings.internetAccessEnabled(in: defaults))
     }
 
     @Test func dataBroadcastSettingsRejectsInvalidPostalCodes() {

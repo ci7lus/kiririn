@@ -48,6 +48,15 @@ final class AppModel {
         }
     }
 
+    var showsDataBroadcastReceivingIndicator = DataBroadcastSettings.receivingIndicatorEnabled() {
+        didSet {
+            guard oldValue != showsDataBroadcastReceivingIndicator else { return }
+            AppEnvironment.defaults.set(
+                showsDataBroadcastReceivingIndicator,
+                forKey: DataBroadcastSettings.receivingIndicatorKey)
+        }
+    }
+
     var pendingPluginInstallPreviews: [PluginInstallPreview] = []
     var pendingPluginInstallErrorMessage: String?
 
