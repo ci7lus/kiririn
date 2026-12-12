@@ -40,7 +40,7 @@
         @State private var playbackErrorAlertMessage = ""
         @State private var bmlKeyMonitor: BMLKeyMonitor?
         @State private var bmlRemotePanel: BMLRemotePanelController?
-        @AppStorage(DataBroadcastSettings.receivingIndicatorKey)
+        @AppStorage(DataBroadcastSettings.receivingIndicatorKey, store: AppEnvironment.defaults)
         private var isBMLReceivingIndicatorEnabled =
             DataBroadcastSettings.receivingIndicatorDefault
 

@@ -1,10 +1,12 @@
 import SwiftUI
 
 struct DataBroadcastSettingsView: View {
-    @AppStorage(DataBroadcastSettings.enabledKey) private var isDataBroadcastEnabled = false
-    @AppStorage(DataBroadcastSettings.internetAccessKey) private var isInternetAccessEnabled =
+    @AppStorage(DataBroadcastSettings.enabledKey, store: AppEnvironment.defaults) private
+        var isDataBroadcastEnabled = false
+    @AppStorage(DataBroadcastSettings.internetAccessKey, store: AppEnvironment.defaults) private
+        var isInternetAccessEnabled =
         false
-    @AppStorage(DataBroadcastSettings.receivingIndicatorKey)
+    @AppStorage(DataBroadcastSettings.receivingIndicatorKey, store: AppEnvironment.defaults)
     private var isReceivingIndicatorEnabled = DataBroadcastSettings.receivingIndicatorDefault
     @State private var postalCode = ""
 

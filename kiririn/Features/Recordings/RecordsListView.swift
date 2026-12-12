@@ -6,7 +6,8 @@ struct RecordsListView: View {
     let showsNavigationTitle: Bool
     let showsSearch: Bool
     @State var playerState: PlayerState
-    @AppStorage("records.lastSelectedServerId") private var selectedServerId = ""
+    @AppStorage("records.lastSelectedServerId", store: AppEnvironment.defaults) private
+        var selectedServerId = ""
     @State private var showingURLInput = false
     @State private var showingFilePicker = false
     @State private var urlInputText = ""

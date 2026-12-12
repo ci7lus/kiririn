@@ -1011,6 +1011,9 @@ extension CacheStore {
     }
 
     fileprivate static func persistentDatabaseURL() -> URL {
+        if let storage = AppEnvironment.testStorage {
+            return storage.directory.appendingPathComponent("cache.sqlite")
+        }
         let appSupportURL = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask
         ).first!

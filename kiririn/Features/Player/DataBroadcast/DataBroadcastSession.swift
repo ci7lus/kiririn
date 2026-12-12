@@ -357,7 +357,8 @@ final class DataBroadcastSession {
         stateFetchTask = Task { @MainActor [weak self] in
             let data: Data
             do {
-                let (responseData, response) = try await URLSession.shared.data(for: request)
+                let (responseData, response) = try await URLSession.dataBroadcastShared.data(
+                    for: request)
                 guard let http = response as? HTTPURLResponse else {
                     logger.debug("initial state fetch: non-HTTP response")
                     return
@@ -751,7 +752,7 @@ final class DataBroadcastSession {
     }
 
     private nonisolated static func fetchData(for urlRequest: URLRequest) async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(for: urlRequest)
+        let (data, response) = try await URLSession.dataBroadcastShared.data(for: urlRequest)
         guard let http = response as? HTTPURLResponse else {
             throw ModuleFetchFailure.transient("invalid response")
         }

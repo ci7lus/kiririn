@@ -48,30 +48,30 @@ final class CaptureService: ObservableObject {
     @Published var captureFolder: URL?
     @Published var shouldIncludeIniCloudBackup: Bool {
         didSet {
-            UserDefaults.standard.set(shouldIncludeIniCloudBackup, forKey: iCloudBackupKey)
+            AppEnvironment.defaults.set(shouldIncludeIniCloudBackup, forKey: iCloudBackupKey)
             updateiCloudBackupExclusion()
         }
     }
     @Published var shouldCopyCaptureToClipboard: Bool {
         didSet {
-            UserDefaults.standard.set(
+            AppEnvironment.defaults.set(
                 shouldCopyCaptureToClipboard, forKey: copyCaptureToClipboardKey)
         }
     }
     @Published var shouldCompositePluginOverlay: Bool {
         didSet {
-            UserDefaults.standard.set(
+            AppEnvironment.defaults.set(
                 shouldCompositePluginOverlay, forKey: compositePluginOverlayKey)
         }
     }
     @Published var clipboardTarget: CaptureClipboardTarget {
         didSet {
-            UserDefaults.standard.set(clipboardTarget.rawValue, forKey: clipboardTargetKey)
+            AppEnvironment.defaults.set(clipboardTarget.rawValue, forKey: clipboardTargetKey)
         }
     }
     @Published var shouldCompositeDataBroadcast: Bool {
         didSet {
-            UserDefaults.standard.set(
+            AppEnvironment.defaults.set(
                 shouldCompositeDataBroadcast, forKey: compositeDataBroadcastKey)
         }
     }
@@ -91,21 +91,21 @@ final class CaptureService: ObservableObject {
     private var activeScopedFolderURL: URL?
 
     var isExternalFolderSelected: Bool {
-        return UserDefaults.standard.data(forKey: Self.folderBookmarkKey) != nil
+        return AppEnvironment.defaults.data(forKey: Self.folderBookmarkKey) != nil
     }
 
     init() {
-        self.shouldIncludeIniCloudBackup = UserDefaults.standard.bool(forKey: iCloudBackupKey)
-        self.shouldCopyCaptureToClipboard = UserDefaults.standard.bool(
+        self.shouldIncludeIniCloudBackup = AppEnvironment.defaults.bool(forKey: iCloudBackupKey)
+        self.shouldCopyCaptureToClipboard = AppEnvironment.defaults.bool(
             forKey: copyCaptureToClipboardKey)
-        self.shouldCompositePluginOverlay = UserDefaults.standard.bool(
+        self.shouldCompositePluginOverlay = AppEnvironment.defaults.bool(
             forKey: compositePluginOverlayKey)
         self.clipboardTarget =
             CaptureClipboardTarget(
-                rawValue: UserDefaults.standard.string(forKey: "kiririn.capture.clipboard_target")
+                rawValue: AppEnvironment.defaults.string(forKey: "kiririn.capture.clipboard_target")
                     ?? ""
             ) ?? .original
-        self.shouldCompositeDataBroadcast = UserDefaults.standard.bool(
+        self.shouldCompositeDataBroadcast = AppEnvironment.defaults.bool(
             forKey: compositeDataBroadcastKey)
         loadCaptureFolder()
         updateiCloudBackupExclusion()
@@ -391,9 +391,7 @@ final class CaptureService: ObservableObject {
     }
 
     private func getCapturesDirectory() throws -> URL {
-        let paths = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)
-        let documentsDirectory = paths[0]
-        let capturesDir = documentsDirectory.appendingPathComponent("Captures")
+        let capturesDir = AppEnvironment.documentsDirectory.appendingPathComponent("Captures")
 
         if !FileManager.default.fileExists(atPath: capturesDir.path) {
             try FileManager.default.createDirectory(
@@ -440,7 +438,7 @@ final class CaptureService: ObservableObject {
 
     private func ensureScopedFolderAccess() -> URL? {
         if let active = activeScopedFolderURL { return active }
-        guard let bookmarkData = UserDefaults.standard.data(forKey: Self.folderBookmarkKey) else {
+        guard let bookmarkData = AppEnvironment.defaults.data(forKey: Self.folderBookmarkKey) else {
             return nil
         }
         var isStale = false
@@ -465,7 +463,7 @@ final class CaptureService: ObservableObject {
             let data = try? url.bookmarkData(
                 options: .securityScoped, includingResourceValuesForKeys: nil, relativeTo: nil)
         else { return }
-        UserDefaults.standard.set(data, forKey: Self.folderBookmarkKey)
+        AppEnvironment.defaults.set(data, forKey: Self.folderBookmarkKey)
     }
 
     func setCaptureFolder(_ url: URL) throws {
@@ -481,7 +479,7 @@ final class CaptureService: ObservableObject {
         }
         let bookmarkData = try url.bookmarkData(
             options: .securityScoped, includingResourceValuesForKeys: nil, relativeTo: nil)
-        UserDefaults.standard.set(bookmarkData, forKey: Self.folderBookmarkKey)
+        AppEnvironment.defaults.set(bookmarkData, forKey: Self.folderBookmarkKey)
         activeScopedFolderURL = url
         captureFolder = url
         didTransferScopeOwnership = true
@@ -489,7 +487,7 @@ final class CaptureService: ObservableObject {
 
     func resetToSandbox() {
         releaseScopedFolderAccess()
-        UserDefaults.standard.removeObject(forKey: Self.folderBookmarkKey)
+        AppEnvironment.defaults.removeObject(forKey: Self.folderBookmarkKey)
         captureFolder = nil
     }
 
@@ -499,11 +497,7 @@ final class CaptureService: ObservableObject {
         if path.hasPrefix("/") {
             return URL(fileURLWithPath: path)
         }
-        let documentsURL = FileManager.default.urls(
-            for: .documentDirectory,
-            in: .userDomainMask
-        )[0]
-        return documentsURL.appendingPathComponent(path)
+        return AppEnvironment.documentsDirectory.appendingPathComponent(path)
     }
 
     private func requiresScopedAccess(for url: URL) -> Bool {

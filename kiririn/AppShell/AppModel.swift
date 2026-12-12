@@ -114,7 +114,9 @@ final class AppModel {
             guard let self else { return }
             let cacheStore = CacheStore()
             await installCacheStore(cacheStore)
-            await manager.connectAll()
+            if !AppEnvironment.isTesting {
+                await manager.connectAll()
+            }
             let states = manager.connectionStates
                 .map { "\($0.key):\($0.value.status.rawValue)" }
                 .sorted()

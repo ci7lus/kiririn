@@ -23,6 +23,7 @@ private nonisolated final class InMemoryRemoteTrustedPeerDataStore:
     }
 }
 
+@Suite(IsolatedAppStorage())
 struct RemoteControlTests {
     @Test func protocolEnvelopeRoundTripsCommands() throws {
         let requestID = UUID()

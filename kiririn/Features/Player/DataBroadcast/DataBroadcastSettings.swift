@@ -13,7 +13,7 @@ enum DataBroadcastSettings {
 
     /// 通信コンテンツ(データ放送のインターネット接続機能)を許可するか。
     /// コンテンツが放送局などの外部サーバーへHTTP接続するためデフォルトOFF。
-    static func internetAccessEnabled(in defaults: UserDefaults = .standard) -> Bool {
+    static func internetAccessEnabled(in defaults: UserDefaults = AppEnvironment.defaults) -> Bool {
         defaults.bool(forKey: internetAccessKey)
     }
 
@@ -21,15 +21,19 @@ enum DataBroadcastSettings {
     /// (未設定=trueなのでdefaults.boolは使えない)。
     static let receivingIndicatorDefault = true
 
-    static func receivingIndicatorEnabled(in defaults: UserDefaults = .standard) -> Bool {
+    static func receivingIndicatorEnabled(in defaults: UserDefaults = AppEnvironment.defaults)
+        -> Bool
+    {
         defaults.object(forKey: receivingIndicatorKey) as? Bool ?? receivingIndicatorDefault
     }
 
-    static func postalCode(in defaults: UserDefaults = .standard) -> String? {
+    static func postalCode(in defaults: UserDefaults = AppEnvironment.defaults) -> String? {
         validatedPostalCode(defaults.string(forKey: postalCodeKey))
     }
 
-    static func setPostalCode(_ postalCode: String?, in defaults: UserDefaults = .standard) {
+    static func setPostalCode(
+        _ postalCode: String?, in defaults: UserDefaults = AppEnvironment.defaults
+    ) {
         if let postalCode = validatedPostalCode(postalCode) {
             defaults.set(postalCode, forKey: postalCodeKey)
         } else {
@@ -50,12 +54,13 @@ enum DataBroadcastSettings {
     /// オリジンのlocalStorageはWebKitがディスクへ永続化しないため、書き込みを
     /// ここへミラーし、WKWebView生成時にユーザースクリプトでシードし直す。
 
-    static func webStorage(in defaults: UserDefaults = .standard) -> [String: String] {
+    static func webStorage(in defaults: UserDefaults = AppEnvironment.defaults) -> [String: String]
+    {
         (defaults.dictionary(forKey: webStorageKey) as? [String: String]) ?? [:]
     }
 
     static func setWebStorageItem(
-        key: String, value: String?, in defaults: UserDefaults = .standard
+        key: String, value: String?, in defaults: UserDefaults = AppEnvironment.defaults
     ) {
         var storage = webStorage(in: defaults)
         storage[key] = value

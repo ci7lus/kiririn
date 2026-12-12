@@ -89,6 +89,7 @@ final class BMLURLSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private static let proxySession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
+        configuration.blockNetworkInTests()
         configuration.timeoutIntervalForRequest = 15
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
@@ -199,7 +200,8 @@ final class BMLURLSchemeHandler: NSObject, WKURLSchemeHandler {
 
     // internal (not private) - kiririnTestsから直接叩いて検証するため
     static func performProxy(
-        path: String, requestURL: URL, originalRequest: URLRequest
+        path: String, requestURL: URL, originalRequest: URLRequest,
+        resolver: (String, Int) async -> String? = resolveIPv4
     ) async throws -> (HTTPURLResponse, Data) {
         let queryItems =
             URLComponents(url: requestURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -268,7 +270,7 @@ final class BMLURLSchemeHandler: NSObject, WKURLSchemeHandler {
                 let timeoutMillis = queryValue("timeoutMillis").flatMap(Int.init)
             else { throw URLError(.badURL) }
             let begin = ContinuousClock.now
-            let ipAddress = await resolveIPv4(destination, timeoutMillis: timeoutMillis)
+            let ipAddress = await resolver(destination, timeoutMillis)
             let elapsedMillis = Int((ContinuousClock.now - begin) / .milliseconds(1))
             // OptionalをそのままJSONSerializationに渡すと実行時エラーに
             // なるので、失敗時は明示的にNSNull(JSONのnull)へ落とす。

@@ -463,6 +463,8 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     func play(playable: Playable) {
+        // VLCはURLProtocolを経由せず、ローカルのプレイリストからも通信できる。
+        guard !AppEnvironment.isTesting else { return }
         let previousPlayableID = currentPlayable?.id
         cleanup(releasePlayer: true)
         let previousPlayerTeardownTask = playerTeardownTask
@@ -1744,7 +1746,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         dataBroadcastSession?.stop()
         dataBroadcastSession = nil
 
-        guard UserDefaults.standard.bool(forKey: DataBroadcastSettings.enabledKey) else {
+        guard AppEnvironment.defaults.bool(forKey: DataBroadcastSettings.enabledKey) else {
             return
         }
         guard case .liveService = currentPlayable?.source else { return }

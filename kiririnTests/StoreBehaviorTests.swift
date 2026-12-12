@@ -13,6 +13,7 @@ private func makeIsolatedDefaults() -> (UserDefaults, String) {
     return (defaults, suiteName)
 }
 
+@Suite(IsolatedAppStorage())
 struct StoreBehaviorTests {
 
     @Test func dataBroadcastSettingsPersistsValidPostalCode() {

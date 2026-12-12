@@ -5,6 +5,7 @@ import Testing
 
 @testable import kiririn
 
+@Suite(IsolatedAppStorage())
 struct ModelBehaviorTests {
 
     @Test func programGuideTimelineAnchorsBeforeFourAMToPreviousBroadcastDay() throws {
@@ -377,13 +378,13 @@ struct ModelBehaviorTests {
                 id: "server-a",
                 name: "A",
                 type: .mirakurun,
-                baseURL: "https://a.example.com"
+                baseURL: "https://server-a.test"
             ),
             ServerConfiguration(
                 id: "server-b",
                 name: "B",
                 type: .mirakurun,
-                baseURL: "https://b.example.com"
+                baseURL: "https://server-b.test"
             ),
         ]
         let configStore = ServerConfigStore(localDefaults: defaults)

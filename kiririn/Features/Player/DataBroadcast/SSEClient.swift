@@ -29,6 +29,7 @@ nonisolated final class SSEClient: Sendable {
 
     init() {
         let config = URLSessionConfiguration.default
+        config.blockNetworkInTests()
         // SSE connections are long-lived for as long as the player keeps the
         // service tuned; don't let URLSession's default request/resource
         // timeouts tear the stream down mid-broadcast.

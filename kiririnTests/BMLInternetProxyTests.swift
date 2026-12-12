@@ -74,7 +74,8 @@ struct BMLInternetProxyTests {
                 "kiririn-bml://app/ip/confirm?destination=definitely-not-a-real-host.invalid&timeoutMillis=3000"
         )!
         let (response, data) = try await BMLURLSchemeHandler.performProxy(
-            path: "/ip/confirm", requestURL: url, originalRequest: URLRequest(url: url))
+            path: "/ip/confirm", requestURL: url, originalRequest: URLRequest(url: url),
+            resolver: { _, _ in nil })
 
         #expect(response.statusCode == 200)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
