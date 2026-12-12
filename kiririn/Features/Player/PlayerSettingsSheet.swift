@@ -56,11 +56,7 @@ struct PlayerPlaybackOptionMenuEntries: View {
                 }
                 .labelsHidden()
             } label: {
-                Label {
-                    Text("再生速度")
-                } icon: {
-                    accentMenuIcon(systemName: "gauge")
-                }
+                Label("再生速度", systemImage: "gauge")
             }
         }
 
@@ -81,11 +77,7 @@ struct PlayerPlaybackOptionMenuEntries: View {
             }
             .labelsHidden()
         } label: {
-            Label {
-                Text("映像トラック")
-            } icon: {
-                accentMenuIcon(systemName: "video")
-            }
+            Label("映像トラック", systemImage: "video")
         }
 
         Menu {
@@ -116,78 +108,94 @@ struct PlayerPlaybackOptionMenuEntries: View {
             }
             .labelsHidden()
         } label: {
-            Label {
-                Text("音声トラック")
-            } icon: {
-                accentMenuIcon(systemName: "speaker.wave.2")
-            }
+            Label("音声トラック", systemImage: "speaker.wave.2")
         }
 
-        #if DEBUG
+        let audioOutputOptions = playerState.kirinoAudioOutputOptions
+        if audioOutputOptions.count > 1 {
             Menu {
                 Picker(
-                    "ステレオモード",
+                    "音声出力",
                     selection: Binding(
-                        get: { playerState.selectedAudioStereoMode },
-                        set: { playerState.selectAudioStereoMode($0) }
+                        get: { playerState.selectedKirinoAudioOutput },
+                        set: { playerState.selectKirinoAudioOutput($0) }
                     )
                 ) {
-                    ForEach(PlayerAudioStereoMode.allCases) { mode in
+                    ForEach(audioOutputOptions, id: \.self) { output in
+                        Text(output.displayName).tag(output)
+                    }
+                }
+                .labelsHidden()
+            } label: {
+                Label("音声出力", systemImage: "speaker")
+            }
+            .disabled(!playerState.canChangeKirinoAudioOutput)
+            .accessibilityIdentifier("playback.audioOutput")
+        }
+
+        if playerState.supportsVLCPlaybackOptions {
+            #if DEBUG
+                Menu {
+                    Picker(
+                        "ステレオモード",
+                        selection: Binding(
+                            get: { playerState.selectedAudioStereoMode },
+                            set: { playerState.selectAudioStereoMode($0) }
+                        )
+                    ) {
+                        ForEach(PlayerAudioStereoMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                } label: {
+                    Label("ステレオモード", systemImage: "headphones")
+                }
+            #endif
+        }
+
+        if playerState.supportsVLCPlaybackOptions {
+            Menu {
+                Picker(
+                    "音声ミックスモード",
+                    selection: Binding(
+                        get: { playerState.selectedAudioMixMode },
+                        set: { playerState.selectAudioMixMode($0) }
+                    )
+                ) {
+                    ForEach(PlayerAudioMixMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }
                 .labelsHidden()
             } label: {
-                Label {
-                    Text("ステレオモード")
-                } icon: {
-                    accentMenuIcon(systemName: "headphones")
-                }
+                Label("音声モード", systemImage: "headphones")
             }
-        #endif
+        }
 
-        Menu {
-            Picker(
-                "音声ミックスモード",
-                selection: Binding(
-                    get: { playerState.selectedAudioMixMode },
-                    set: { playerState.selectAudioMixMode($0) }
-                )
-            ) {
-                ForEach(PlayerAudioMixMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
+        if playerState.showsDVRReceptionRecovery {
+            Button("DVR受信を再開…", systemImage: "arrow.clockwise") {
+                playerState.requestDVRReceptionRestart()
             }
-            .labelsHidden()
-        } label: {
-            Label {
-                Text("音声モード")
-            } icon: {
-                accentMenuIcon(systemName: "headphones")
-            }
+            .disabled(!playerState.canRestartDVRReception)
+            .help("過去バッファを消去して受信を再開します。DVR再生中はライブへ戻ってください。")
         }
 
         Button {
             playerState.reloadCurrentPlayable()
         } label: {
-            Label {
-                Text("再読み込み")
-            } icon: {
-                accentMenuIcon(systemName: "arrow.clockwise")
-            }
+            Label("再読み込み", systemImage: "arrow.clockwise")
         }
 
         if !playerState.availableOverlayPlugins.isEmpty {
             Button {
                 playerState.showingPluginOverlay.toggle()
             } label: {
-                Label {
-                    Text(playerState.showingPluginOverlay ? "プラグイン非表示" : "プラグイン表示")
-                } icon: {
-                    accentMenuIcon(
-                        systemName: playerState.showingPluginOverlay
-                            ? "puzzlepiece.extension.fill" : "puzzlepiece.extension")
-                }
+                Label(
+                    playerState.showingPluginOverlay ? "プラグイン非表示" : "プラグイン表示",
+                    systemImage: playerState.showingPluginOverlay
+                        ? "puzzlepiece.extension.fill" : "puzzlepiece.extension"
+                )
             }
         }
     }

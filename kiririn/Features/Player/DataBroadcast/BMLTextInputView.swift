@@ -45,6 +45,10 @@ struct BMLTextInputView: View {
                     .keyboardShortcut(.cancelAction)
                 Button("決定") { onSubmit(text) }
                     .keyboardShortcut(.defaultAction)
+                    #if os(macOS)
+                        .tint(.primaryFill)
+                        .foregroundStyle(.white)
+                    #endif
             }
         }
         .padding(24)
