@@ -52,12 +52,11 @@ final class DataBroadcastSession {
     /// 文書がひとつでも提示されたか。BMLエンジン起動前は合成しない。
     private var hasPresentedDocument = false
     private(set) var isDocumentReady = false
-    /// 実機の「データ取得中...」に相当。コンテンツが待っているモジュール取得が
-    /// 保留中のあいだtrue (web-bmlのIndicator.setReceivingStatus由来)。
-    private(set) var isReceiving = false
+    /// web-bmlが番組情報または放送モジュールの取得を待っている間はtrue。
+    private var isReceiving = false
     /// 実機の「通信中...」に相当。通信コンテンツのHTTP GET/POSTが進行中の
     /// あいだtrue (web-bmlのIndicator.setNetworkingGet/PostStatus由来)。
-    private(set) var isNetworking = false
+    private var isNetworking = false
     private var bmlKeyGroups: Set<String> = []
     var usedKeyGroups: Set<String> {
         if mmtHost != nil { return ["basic", "data-button", "numeric-tuning"] }
@@ -169,15 +168,17 @@ final class DataBroadcastSession {
             || (isBMLDocumentDisplayable && !presentationControl.isHiddenByUser)
     }
 
-    var isPresentationPending: Bool {
-        if let mmtHost { return mmtHost.isPresentationPending }
-        guard presentationControl.isAwaitingPresentation else { return false }
-        switch status {
-        case .unsupported, .failed:
-            return false
-        case .idle, .connecting, .active:
-            return !isDocumentReady || isReceiving || isNetworking
-        }
+    var receivingIndicator: BMLReceivingIndicator? {
+        guard mmtHost == nil, !isHybridcastActive, status == .active || status == .connecting
+        else { return nil }
+        return BMLReceivingIndicator.current(
+            request: presentationControl.presentationRequest, isContentVisible: isContentVisible,
+            isReceiving: isReceiving, isNetworking: isNetworking)
+    }
+
+    /// 連続取得に備えた終了後の300msは、表示済みの案内だけを残す。
+    var isWaitingForData: Bool {
+        (isReceiving && receivingClearTask == nil) || (isNetworking && networkingClearTask == nil)
     }
 
     func pressDataButton() {
@@ -1543,6 +1544,10 @@ final class DataBroadcastSession {
                 if self.isInvisible != nextValue {
                     self.isInvisible = nextValue
                     self.logger.info("BML invisible: \(nextValue)")
+                }
+                // 文書を切り替えずに表示する局では、documentReadyは再通知されない。
+                if !nextValue && self.isDocumentReady {
+                    self.presentationControl.finishPresentation()
                 }
                 self.logger.debug(
                     "BML presentation state: status=\(String(describing: self.status)) invisible=\(self.isInvisible) presented=\(self.hasPresentedDocument) contentVisible=\(self.isContentVisible)"

@@ -61,7 +61,6 @@ final class MMTDataBroadcastHost: NSObject, WKNavigationDelegate, WKScriptMessag
             in: latest?.ait?.applications ?? [], controlCode: { $0.controlCode },
             priority: priority, eligible: eligible)
     }
-    var isPresentationPending: Bool { launchTask != nil && mayPresent }
 
     func start(_ access: PlaybackSession, recording: Bool) {
         stop()

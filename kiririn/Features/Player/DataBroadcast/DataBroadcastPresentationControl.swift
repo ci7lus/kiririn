@@ -17,9 +17,15 @@ nonisolated struct DataBroadcastPresentationControl {
         case restore
     }
 
+    /// 取得状況を表示するための状態。キーの配送や文書の表示可否には使わない。
+    enum PresentationRequest {
+        case none
+        case pending
+        case presented
+    }
+
     private(set) var mode: Mode = .unactivated
-    /// dボタンで開いてから、文書の読み込みが終わるまでの間だけtrue。
-    private(set) var isAwaitingPresentation = false
+    private(set) var presentationRequest: PresentationRequest = .none
 
     var isHiddenByUser: Bool {
         switch mode {
@@ -55,15 +61,19 @@ nonisolated struct DataBroadcastPresentationControl {
             return nil
         }
         if mode == .followingContent && isDocumentDisplayable {
-            isAwaitingPresentation = false
             guard isReady else {
+                presentationRequest = .none
                 mode = .hiddenByUser
                 return .hide
             }
+            // 局側が閉じる操作を処理すると、透明な待機文書でもfollowingContentが続く。
+            // 次のdボタンで再び開くまで、待機文書の更新は表示しない。
+            presentationRequest = presentationRequest == .none ? .pending : .none
             mode = .awaitingCloseResponse
             return .sendCloseKey
         }
         if isHiddenByUser && isDocumentDisplayable {
+            presentationRequest = .presented
             mode = .followingContent
             return .restore
         }
@@ -71,16 +81,16 @@ nonisolated struct DataBroadcastPresentationControl {
             isHiddenByUser
             ? .awaitingHiddenActivation(wasInitial: mode == .hiddenUntilActivation)
             : .awaitingInitialActivation
-        isAwaitingPresentation = true
+        presentationRequest = .pending
         return .sendDataButton
     }
 
     mutating func finishPresentation() {
-        isAwaitingPresentation = false
+        if presentationRequest == .pending { presentationRequest = .presented }
     }
 
     mutating func finishActivation(accepted: Bool) {
-        if !accepted { isAwaitingPresentation = false }
+        if !accepted { presentationRequest = .none }
         switch mode {
         case .awaitingInitialActivation:
             mode = accepted ? .followingContent : .unactivated
@@ -99,6 +109,7 @@ nonisolated struct DataBroadcastPresentationControl {
 
     mutating func finishClose(contentResponded: Bool) {
         guard mode == .awaitingCloseResponse else { return }
+        if !contentResponded { presentationRequest = .none }
         mode = contentResponded ? .followingContent : .hiddenByUser
     }
 

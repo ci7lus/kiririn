@@ -430,6 +430,14 @@ struct PlayerOverlayView_iOS: View {
                 .ignoresSafeArea(edges: verticalSizeClass == .compact ? .bottom : [])
             }
         }
+
+        if appModel.showsDataBroadcastReceivingIndicator, let session,
+            let indicator = session.receivingIndicator
+        {
+            BMLReceivingOverlay(
+                indicator: indicator, isWaiting: session.isWaitingForData,
+                scale: min(1, max(0.6, surfaceFrame.width / 1280)))
+        }
     }
 
     private func expandedPortraitLayout(in geo: GeometryProxy) -> ExpandedPortraitLayout {

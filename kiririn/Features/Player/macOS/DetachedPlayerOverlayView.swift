@@ -175,7 +175,14 @@
                         playbackLoadingIndicator
                     }
 
-                    bmlReceivingOverlay(scale: overlayScale)
+                    if appModel.showsDataBroadcastReceivingIndicator,
+                        let session = playerState.dataBroadcastSession,
+                        let indicator = session.receivingIndicator
+                    {
+                        BMLReceivingOverlay(
+                            indicator: indicator, isWaiting: session.isWaitingForData,
+                            scale: overlayScale)
+                    }
 
                     PlayerWindowDragSurface_macOS(onClick: handleBackgroundTap) {
                         lastBackgroundTap = nil
@@ -573,39 +580,6 @@
                 .allowsHitTesting(false)
                 .accessibilityLabel("動画を読み込み中")
                 .transition(.opacity)
-        }
-
-        /// 実機の画面下に出る「データ取得中...」「通信中...」表示。待ちのモジュール
-        /// 取得または通信コンテンツのHTTP通信があるあいだだけ、受信機風に右下へ出す。
-        /// 表示条件はBMLReceivingIndicatorを参照。
-        @ViewBuilder
-        private func bmlReceivingOverlay(scale: CGFloat) -> some View {
-            let indicator =
-                appModel.showsDataBroadcastReceivingIndicator
-                ? playerState.bmlReceivingIndicator : nil
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    if let indicator {
-                        Text(indicator.displayText)
-                            .font(.system(size: 21 * scale, weight: .medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 15 * scale)
-                            .padding(.vertical, 8 * scale)
-                            .background(
-                                RoundedRectangle(cornerRadius: 3 * scale)
-                                    .fill(.black.opacity(0.7))
-                            )
-                            .padding(.trailing, 24 * scale)
-                            .padding(.bottom, 24 * scale)
-                            .transition(.opacity)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(.easeInOut(duration: 0.15), value: indicator)
-            .allowsHitTesting(false)
         }
 
         private func toggleBMLRemotePanel() {

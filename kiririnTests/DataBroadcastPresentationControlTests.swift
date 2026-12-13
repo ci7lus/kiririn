@@ -22,7 +22,7 @@ import Testing
         control.awaitInitialProfile()
         control.resolveInitialProfile(isOneSeg: false)
         #expect(!control.isHiddenByUser)
-        #expect(!control.isAwaitingPresentation)
+        #expect(control.presentationRequest == .none)
     }
 
     @Test func initialBusyPressesAreDiscardedEvenForTransparentStandby() {
@@ -56,7 +56,7 @@ import Testing
         var control = DataBroadcastPresentationControl()
         _ = control.pressDataButton(isReady: true, isDocumentDisplayable: true)
         control.finishActivation(accepted: false)
-        #expect(!control.isAwaitingPresentation)
+        #expect(control.presentationRequest == .none)
         #expect(!control.canPressDataButton(isReady: false, isDocumentDisplayable: true))
         #expect(
             control.pressDataButton(isReady: false, isDocumentDisplayable: true)
@@ -74,7 +74,7 @@ import Testing
             control.pressDataButton(isReady: false, isDocumentDisplayable: true)
                 == .hide)
         #expect(control.isHiddenByUser)
-        #expect(!control.isAwaitingPresentation)
+        #expect(control.presentationRequest == .none)
     }
 
     @Test func readyCloseAsksTheContentBeforeHiding() {
@@ -84,7 +84,7 @@ import Testing
                 == .sendCloseKey)
         #expect(!control.isHiddenByUser)
         #expect(!control.canPressDataButton(isReady: true, isDocumentDisplayable: true))
-        #expect(!control.isAwaitingPresentation)
+        #expect(control.presentationRequest == .none)
     }
 
     @Test func answeredCloseLeavesTheContentOnScreen() {
@@ -121,7 +121,7 @@ import Testing
         #expect(
             control.pressDataButton(isReady: isReady, isDocumentDisplayable: true) == .restore)
         #expect(!control.isHiddenByUser)
-        #expect(!control.isAwaitingPresentation)
+        #expect(control.presentationRequest == .presented)
     }
 
     @Test func busyInvisibleContentCannotReopen() {
@@ -223,11 +223,66 @@ import Testing
     @Test func openingAwaitsPresentationUntilTheDocumentFinishes() {
         var control = DataBroadcastPresentationControl()
         _ = control.pressDataButton(isReady: true, isDocumentDisplayable: false)
-        #expect(control.isAwaitingPresentation)
+        #expect(control.presentationRequest == .pending)
         control.finishActivation(accepted: true)
-        #expect(control.isAwaitingPresentation)
+        #expect(control.presentationRequest == .pending)
         control.finishPresentation()
-        #expect(!control.isAwaitingPresentation)
+        #expect(control.presentationRequest == .presented)
+    }
+
+    @Test(arguments: [false, true])
+    func standbyUpdatesDoNotInterruptViewing(isContentVisible: Bool) {
+        let control = DataBroadcastPresentationControl()
+        #expect(
+            BMLReceivingIndicator.current(
+                request: control.presentationRequest, isContentVisible: isContentVisible,
+                isReceiving: true, isNetworking: true) == nil)
+    }
+
+    @Test func showsReceptionWhileWaitingForTheRequestedDocument() {
+        // 起動文書がdボタンを受け付け、遷移先のモジュールを取得している。
+        var control = activated()
+        #expect(
+            BMLReceivingIndicator.current(
+                request: control.presentationRequest, isContentVisible: false,
+                isReceiving: true, isNetworking: false) == .receiving)
+        control.finishPresentation()
+        #expect(
+            BMLReceivingIndicator.current(
+                request: control.presentationRequest, isContentVisible: false,
+                isReceiving: true, isNetworking: false) == nil)
+    }
+
+    @Test func visibleDataBroadcastPrefersNetworkingAndHidesProgressWhenIdle() {
+        var control = activated()
+        control.finishPresentation()
+        #expect(
+            BMLReceivingIndicator.current(
+                request: control.presentationRequest, isContentVisible: true,
+                isReceiving: true, isNetworking: true) == .networking)
+        #expect(
+            BMLReceivingIndicator.current(
+                request: control.presentationRequest, isContentVisible: true,
+                isReceiving: false, isNetworking: false) == nil)
+    }
+
+    @Test func returningToTransparentStandbySilencesUpdatesUntilTheNextPress() {
+        var control = activated()
+        control.finishPresentation()
+        _ = control.pressDataButton(isReady: true, isDocumentDisplayable: true)
+        control.finishClose(contentResponded: true)
+        control.finishPresentation()
+        #expect(
+            BMLReceivingIndicator.current(
+                request: control.presentationRequest, isContentVisible: true,
+                isReceiving: true, isNetworking: false) == nil)
+
+        _ = control.pressDataButton(isReady: true, isDocumentDisplayable: true)
+        control.finishClose(contentResponded: true)
+        #expect(
+            BMLReceivingIndicator.current(
+                request: control.presentationRequest, isContentVisible: false,
+                isReceiving: true, isNetworking: false) == .receiving)
     }
 
     private func activated() -> DataBroadcastPresentationControl {
