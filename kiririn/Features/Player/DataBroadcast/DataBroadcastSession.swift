@@ -158,6 +158,19 @@ final class DataBroadcastSession {
         }
     }
 
+    /// 操作中の二重押下を防いでいる間は、リモコンの表示を切り替えない。
+    var dataButtonStatusText: String? {
+        guard !canPressDataButton else { return nil }
+        if mmtHost != nil && isDVRPlayback { return "利用不可" }
+        switch status {
+        case .unsupported: return "非対応"
+        case .failed: return "利用不可"
+        case .idle, .connecting: return "準備中"
+        case .active:
+            return canStartDataBroadcast ? nil : "準備中"
+        }
+    }
+
     private var isBMLDocumentDisplayable: Bool {
         hasPresentedDocument && !isInvisible
     }

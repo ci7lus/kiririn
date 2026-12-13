@@ -493,7 +493,11 @@
                         }
                         .disabled(!playerState.bmlAvailable)
                         .opacity(playerState.bmlAvailable ? 1 : 0.4)
-                        .help("データ放送")
+                        .accessibilityLabel("データ放送")
+                        .accessibilityValue(
+                            playerState.dataBroadcastSession?.dataButtonStatusText ?? ""
+                        )
+                        .help(playerState.dataBroadcastSession?.dataButtonStatusText ?? "データ放送")
 
                         Button {
                             toggleBMLRemotePanel()
@@ -504,8 +508,6 @@
                             )
                             .frame(width: 20 * scale, height: 20 * scale)
                         }
-                        .disabled(!playerState.bmlAvailable)
-                        .opacity(playerState.bmlAvailable ? 1 : 0.4)
                         .help("リモコン")
                     }
 

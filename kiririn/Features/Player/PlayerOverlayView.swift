@@ -2117,9 +2117,8 @@ struct PlayerOverlayView_iOS: View {
                     .frame(width: itemSize, height: itemSize)
                     .contentShape(Rectangle())
             }
-            .disabled(!playerState.bmlAvailable)
             .accessibilityLabel(
-                "データ放送コントローラを表示"
+                isLandscapeBMLRemoteVisible ? "データ放送コントローラを閉じる" : "データ放送コントローラを表示"
             )
         }
 

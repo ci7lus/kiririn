@@ -10,6 +10,7 @@ struct BMLRemoteControlPad: View {
 
     let layout: Layout
     let availability: BMLRemoteControlAvailability
+    var dataButtonStatusText: String?
     var showsDataButton = true
     var verticalSpacing: CGFloat?
     let onPress: (ARIBRemoteKey) -> Void
@@ -67,10 +68,11 @@ struct BMLRemoteControlPad: View {
                 remoteKey(.data, help: characterShortcutsEnabled ? "d" : nil) {
                     HStack(spacing: 4) {
                         Text("d").italic().bold()
-                        Text("ボタン")
+                        Text(dataButtonStatusText ?? "ボタン")
                     }
                 }
                 .accessibilityLabel("dボタン")
+                .accessibilityValue(dataButtonStatusText ?? "")
             }
 
             remoteKey(.back, help: "Delete / Esc") {
@@ -179,6 +181,7 @@ struct BMLRemoteControlPad: View {
         @ViewBuilder label: () -> some View
     ) -> some View {
         let isEnabled = availability.isEnabled(key)
+        let showsStatus = key == .data && dataButtonStatusText != nil
         return Button {
             onPress(key)
         } label: {
@@ -200,7 +203,7 @@ struct BMLRemoteControlPad: View {
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.35)
+        .opacity(isEnabled || showsStatus ? 1 : 0.35)
         .help(help.map { "キー: \($0)" } ?? "")
     }
 }
