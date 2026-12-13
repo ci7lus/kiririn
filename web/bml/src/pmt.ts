@@ -7,10 +7,8 @@ import { AdditionalAribBXMLInfo, ComponentPMT, PMTMessage } from "../../web-bml/
 
 /**
  * Parses a raw PMT section (as delivered by Mahiron's `rawSectionHex`) into a
- * web-bml `PMTMessage`. Mirrors web-bml/server/decode_ts.ts's `pmt` handler
- * (which normally runs against aribts's live TsStream) and its
- * `decodeAdditionalAribBXMLInfo` helper, adapted for a single already-sliced
- * section buffer instead of a continuous packet stream.
+ * web-bml `PMTMessage`. Mahiron provides individual sections, so this uses
+ * aribts's section parser instead of web-bml's continuous TS reader.
  */
 export function parsePMTSection(section: Uint8Array): PMTMessage | null {
     const buffer = Buffer.from(section);
@@ -33,13 +31,10 @@ export function parsePMTSection(section: Uint8Array): PMTMessage | null {
                 componentId = esInfo.component_tag as number;
             } else if (esInfo.descriptor_tag === 0xfd) {
                 // Data component descriptor.
-                let additionalDataComponentInfo: Buffer = esInfo.additional_data_component_info;
+                let additionalDataComponentInfo: Uint8Array = esInfo.additional_data_component_info;
                 dataComponentId = esInfo.data_component_id as number;
                 // Some aribts versions read data_component_id as 8 bits instead of
-                // the correct 16; detect and correct for that here (see
-                // web-bml/server/decode_ts.ts's identical workaround). This is a
-                // defensive no-op against the pinned aribts version, which already
-                // reads 16 bits correctly.
+                // the correct 16. The pinned version already reads 16 bits.
                 if (additionalDataComponentInfo.length + 1 === esInfo.descriptor_length) {
                     dataComponentId = (dataComponentId << 8) | additionalDataComponentInfo[0];
                     additionalDataComponentInfo = additionalDataComponentInfo.subarray(1);
@@ -74,7 +69,7 @@ export function parsePMTSection(section: Uint8Array): PMTMessage | null {
 
 // Verbatim port of web-bml/server/decode_ts.ts's decodeAdditionalAribBXMLInfo
 // (module-private there, so copied rather than imported).
-function decodeAdditionalAribBXMLInfo(additionalDataComponentInfo: Buffer): AdditionalAribBXMLInfo {
+function decodeAdditionalAribBXMLInfo(additionalDataComponentInfo: Uint8Array): AdditionalAribBXMLInfo {
     let off = 0;
     const transmissionFormat = ((additionalDataComponentInfo[off] & 0b11000000) >> 6) & 0b11;
     const entryPointFlag = ((additionalDataComponentInfo[off] & 0b00100000) >> 5) & 0b1;

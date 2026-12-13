@@ -12,18 +12,20 @@ module.exports = {
   module: {
     rules: [
       {
+        test: /web-bml[\\/]client[\\/]resource\.ts$/,
+        enforce: "pre",
+        use: path.resolve(__dirname, "bml-module-unlock-loader.cjs"),
+      },
+      {
         test: /\.tsx?$/,
         use: {
           loader: "ts-loader",
           options: {
+            configFile: path.resolve(__dirname, "tsconfig.json"),
             // web-bml is vendored as-is; don't fail our build on its own type nuances.
             transpileOnly: true,
           },
         },
-      },
-      {
-        test: /\.css$/,
-        type: "asset/source",
       },
       {
         test: /\.woff2$/,
@@ -37,30 +39,13 @@ module.exports = {
     // sibling ../web-bml submodule), so Node's default upward node_modules
     // walk from their directory never reaches ours - make it explicit.
     modules: [path.resolve(__dirname, "node_modules"), "node_modules"],
-    fallback: {
-      fs: false,
-      path: false,
-      url: false,
-      vm: false,
-      process: require.resolve("process/browser"),
-      buffer: require.resolve("buffer"),
-      stream: false,
-      zlib: false,
-      assert: false,
-      util: false,
-    },
   },
   // hidden-source-map emits the .map without the sourceMappingURL comment, so
   // WKWebView's inspector doesn't try (and fail, on file:// origin) to load it.
   devtool: "hidden-source-map",
   plugins: [
-    new webpack.ProvidePlugin({
-      process: "process/browser",
-      Buffer: ["buffer", "Buffer"],
-    }),
-    new webpack.ProvidePlugin({
-      acorn: path.resolve(__dirname, "../web-bml/JS-Interpreter", "acorn.js"),
-    }),
+    // The PMT section parser in @chinachu/aribts uses the global Buffer.
+    new webpack.ProvidePlugin({ Buffer: ["buffer", "Buffer"] }),
   ],
 };
 
