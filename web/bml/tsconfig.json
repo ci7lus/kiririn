@@ -1,19 +1,21 @@
 {
   "compilerOptions": {
     "target": "es2022",
-    "lib": ["DOM", "DOM.Iterable", "ES2022"],
-    "module": "commonjs",
-    "sourceMap": true,
+    "lib": ["DOM", "DOM.Iterable", "ES2022", "ESNext.TypedArrays"],
+    "module": "preserve",
+    "rootDir": "..",
+    "paths": {
+      "crc-32": ["./node_modules/crc-32"],
+      "fast-xml-parser": ["./node_modules/fast-xml-parser"],
+      "css": ["./node_modules/@types/css"],
+      "@chinachu/aribts": ["./node_modules/@chinachu/aribts"]
+    },
     "esModuleInterop": true,
+    "resolveJsonModule": true,
     "forceConsistentCasingInFileNames": true,
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": [
-    "src/**/*",
-    "../web-bml/client/**/*",
-    "../web-bml/server/ws_api.ts",
-    "../web-bml/server/entity_parser.ts"
-  ]
+  "include": ["src/**/*"]
 }

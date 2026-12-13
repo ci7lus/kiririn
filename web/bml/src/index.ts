@@ -23,7 +23,8 @@ const stage = document.getElementById("stage")!;
 // `videochanged` event). Real video is rendered natively by VLC outside this
 // WKWebView; this exists purely to satisfy BMLBrowserOptions.
 const mediaElement = document.createElement("div");
-const postalCodeStorageKey = "nvram_prefix=receiverinfo%2Fzipcode";
+const nvramPrefix = "nvram_";
+const postalCodeStorageKey = nvramPrefix + "prefix=receiverinfo%2Fzipcode";
 
 // kiririn-bmlスキームのオリジンではWebKitがlocalStorageをディスクへ永続化
 // しないので、web-bmlの書き込み(NVRAM・放送局DB)を全部ネイティブへミラー
@@ -156,6 +157,7 @@ function emitToBrowser(message: ResponseMessage): void {
 const bmlBrowser = new BMLBrowser({
     containerElement: stage,
     mediaElement,
+    nvramPrefix,
     fonts: { roundGothic, boldRoundGothic, squareGothic },
     videoPlaneModeEnabled: true,
     audioNodeProvider: {
