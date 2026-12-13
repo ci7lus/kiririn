@@ -12,6 +12,11 @@ module.exports = {
   module: {
     rules: [
       {
+        test: /web-bml[\\/]client[\\/]resource\.ts$/,
+        enforce: "pre",
+        use: path.resolve(__dirname, "bml-module-unlock-loader.cjs"),
+      },
+      {
         test: /\.tsx?$/,
         use: {
           loader: "ts-loader",
