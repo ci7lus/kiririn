@@ -9,7 +9,10 @@ struct ProgramChannelColumnView: View, Equatable {
         @Environment(\.displayScale) private var displayScale
     #endif
 
+    @Environment(\.accessibilityEnabled) private var accessibilityEnabled
+
     let channelId: String
+    let channelName: String
     let programs: [Program]
     let timelineStart: Date
     let timelineEnd: Date
@@ -20,7 +23,8 @@ struct ProgramChannelColumnView: View, Equatable {
     let onProgramTapped: (Program) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.channelId == rhs.channelId && lhs.timelineStart == rhs.timelineStart
+        lhs.channelId == rhs.channelId && lhs.channelName == rhs.channelName
+            && lhs.timelineStart == rhs.timelineStart
             && lhs.timelineEnd == rhs.timelineEnd && lhs.minuteHeight == rhs.minuteHeight
             && lhs.width == rhs.width && lhs.totalHeight == rhs.totalHeight
             && lhs.visibleRange == rhs.visibleRange
@@ -51,7 +55,14 @@ struct ProgramChannelColumnView: View, Equatable {
                 .frame(width: width, height: totalHeight)
                 .allowsHitTesting(false)
 
-            columnContent(programIndices: renderedProgramIndices)
+            let column = columnContent(programIndices: renderedProgramIndices)
+            if accessibilityEnabled {
+                column.accessibilityRepresentation {
+                    accessibilityPrograms(indices: renderedProgramIndices)
+                }
+            } else {
+                column
+            }
         }
         .frame(width: width, height: totalHeight, alignment: .topLeading)
         .clipped()
@@ -66,15 +77,32 @@ struct ProgramChannelColumnView: View, Equatable {
             let tappedY = location.y
             if let index = renderedProgramIndices.first(where: { index in
                 let program = programs[index]
-                let start = max(program.startAt, timelineStart)
-                let rawEnd = program.endAt > program.startAt ? program.endAt : timelineEnd
-                let end = min(rawEnd, timelineEnd)
-                guard end > start else { return false }
-                return tappedY >= yOffset(for: start) && tappedY < yOffset(for: end)
+                let span = program.guideSpan(from: timelineStart, to: timelineEnd)
+                return tappedY >= yOffset(for: span.lowerBound)
+                    && tappedY < yOffset(for: span.upperBound)
             }) {
                 onProgramTapped(programs[index])
             }
         }
+    }
+
+    private func accessibilityPrograms(indices: [Int]) -> some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(indices.map { programs[$0] }) { program in
+                let span = program.guideSpan(from: timelineStart, to: timelineEnd)
+                let top = yOffset(for: span.lowerBound)
+                Button {
+                    onProgramTapped(program)
+                } label: {
+                    Color.clear.frame(width: width, height: yOffset(for: span.upperBound) - top)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(program.guideLabel(channelName: channelName))
+                .accessibilityHint("番組詳細を開きます")
+                .offset(y: top)
+            }
+        }
+        .frame(width: width, height: totalHeight, alignment: .topLeading)
     }
 
     @ViewBuilder
@@ -143,12 +171,10 @@ struct ProgramCellWrapper: View, Equatable {
     }
 
     var body: some View {
-        let start = max(program.startAt, timelineStart)
-        let rawEnd = program.endAt > program.startAt ? program.endAt : timelineEnd
-        let end = min(rawEnd, timelineEnd)
-        let duration = end.timeIntervalSince(start) / 60.0
+        let span = program.guideSpan(from: timelineStart, to: timelineEnd)
+        let duration = span.upperBound.timeIntervalSince(span.lowerBound) / 60.0
 
-        let y = yOffset(for: start)
+        let y = yOffset(for: span.lowerBound)
         let height = CGFloat(duration) * minuteHeight
 
         if height > 0 {
@@ -188,7 +214,6 @@ struct ProgramCellView: View, Equatable {
                 Text(timeRange)
                     .font(.caption2)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
             }
 
             if availableHeight >= minimumHeightForDescription,
@@ -196,7 +221,6 @@ struct ProgramCellView: View, Equatable {
             {
                 Text(desc)
                     .broadcastFont(.caption2)
-                    .foregroundStyle(.secondary)
                     .lineLimit(3)
             }
 

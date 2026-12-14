@@ -13,6 +13,8 @@ struct RecordsListView: View {
     @State private var refreshTrigger = 0
     #if os(macOS)
         @Environment(\.openWindow) private var openWindow
+    #else
+        @State private var serverLabelWidth: CGFloat?
     #endif
     @Environment(\.showsTabNavigation) private var showsTabNavigation
 
@@ -35,6 +37,12 @@ struct RecordsListView: View {
 
     var body: some View {
         recordsContent
+            #if os(iOS)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                    // 中央のラベルが追加ボタンに重ならないよう左右に同じ幅を確保する。
+                    serverLabelWidth = max(120, width - 2 * 72)
+                }
+            #endif
             .navigationTitle(showsNavigationTitle && showsTabNavigation ? "録画" : "")
             .task {
                 ensureSelectedServer()
@@ -44,27 +52,10 @@ struct RecordsListView: View {
             }
             .toolbar {
                 if showsTabNavigation {
-                    if !recordingServerIds.isEmpty {
+                    if let serverId = currentServerId {
                         ToolbarItem(placement: .principal) {
-                            HStack(spacing: 2) {
-                                Picker("サーバー", selection: selectedServerBinding) {
-                                    ForEach(recordingServerIds, id: \.self) { serverId in
-                                        if serverId == "download" {
-                                            Text("ダウンロード")
-                                                .tag(serverId)
-                                        } else {
-                                            Text(manager.serverName(serverId))
-                                                .tag(serverId)
-                                        }
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                                if let serverId = currentServerId, serverId != "download" {
-                                    ServerBadge(
-                                        typeName: manager.serverTypeName(serverId))
-                                }
-                            }
-                            .padding(.horizontal, serverPickerHorizontalPadding)
+                            serverSelector(for: serverId)
+                                .padding(.horizontal, serverPickerHorizontalPadding)
                         }
                     }
                     #if os(macOS)
@@ -82,21 +73,13 @@ struct RecordsListView: View {
                             Button {
                                 showingFilePicker = true
                             } label: {
-                                Label {
-                                    Text("ファイルから再生")
-                                } icon: {
-                                    accentMenuIcon(systemName: "doc")
-                                }
+                                Label("ファイルから再生", systemImage: "doc")
                             }
                             Button {
                                 urlInputText = ""
                                 showingURLInput = true
                             } label: {
-                                Label {
-                                    Text("URLから再生")
-                                } icon: {
-                                    accentMenuIcon(systemName: "link")
-                                }
+                                Label("URLから再生", systemImage: "link")
                             }
                         } label: {
                             Image(systemName: "plus")
@@ -161,6 +144,58 @@ struct RecordsListView: View {
     private var addMenuPlacement: ToolbarItemPlacement {
         recordingsAddMenuPlacement
     }
+
+    private var serverPicker: some View {
+        Picker("サーバー", selection: selectedServerBinding) {
+            ForEach(recordingServerIds, id: \.self) { serverId in
+                Text(serverName(serverId)).tag(serverId)
+            }
+        }
+    }
+
+    private func serverName(_ id: String) -> String {
+        id == "download" ? "ダウンロード" : manager.serverName(id)
+    }
+
+    @ViewBuilder
+    private func serverSelector(for id: String) -> some View {
+        let type = manager.serverType(id)
+        #if os(iOS)
+            let name = serverName(id)
+            Menu {
+                serverPicker.pickerStyle(.inline)
+            } label: {
+                if let type {
+                    ViewThatFits(in: .horizontal) {
+                        serverLabel(name, badge: type.displayName)
+                        serverLabel(name, badge: type.shortDisplayName)
+                    }
+                    .frame(maxWidth: serverLabelWidth)
+                } else {
+                    Text(name).lineLimit(1)
+                }
+            }
+            .foregroundStyle(Color.accentText)
+            .accessibilityLabel("サーバー")
+            .accessibilityValue(type.map { "\(name)、\($0.displayName)" } ?? name)
+        #else
+            HStack(spacing: 2) {
+                serverPicker.pickerStyle(.menu)
+                if let type {
+                    ServerBadge(typeName: type.displayName)
+                }
+            }
+        #endif
+    }
+
+    #if os(iOS)
+        private func serverLabel(_ name: String, badge: String) -> some View {
+            HStack(spacing: 6) {
+                Text(name).lineLimit(1)
+                ServerBadge(typeName: badge).fixedSize()
+            }
+        }
+    #endif
 
     private var serverPickerHorizontalPadding: CGFloat {
         #if os(macOS)

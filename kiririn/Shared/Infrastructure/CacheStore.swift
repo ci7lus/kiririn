@@ -28,6 +28,7 @@ class CacheStore {
 
     /// Monotonically increasing counter. Incremented on every playback-position save or delete.
     private(set) var playbackPositionSaveToken: Int = 0
+    @ObservationIgnored private var positionWrites: [String: Task<Void, Never>] = [:]
     private(set) var lastSavedPlaybackPosition: (playableID: String, position: Float?)?
     private(set) var databaseFailureFeedback: CacheDatabaseFailureFeedback?
     private(set) var programCatalogRevision = 0
@@ -848,27 +849,52 @@ class CacheStore {
         }
     }
 
-    func savePlaybackPosition(playableID: String, position: Float) async {
-        let clamped = min(max(0, Double(position)), 1)
-        do {
-            try await dbQueue.write { db in
-                try db.execute(
-                    sql: """
-                        INSERT INTO playback_position (playableId, position, updatedAt)
-                        VALUES (?, ?, ?)
-                        ON CONFLICT(playableId)
-                        DO UPDATE SET position = excluded.position, updatedAt = excluded.updatedAt
-                        """,
-                    arguments: [playableID, clamped, Date()]
-                )
+    /// 同じ録画への古い保存を取り消し、書き込み中なら完了を待ってから最新の位置を反映する。
+    @discardableResult
+    func setPlaybackPosition(_ position: Float?, for playableID: String) -> Task<Void, Never> {
+        let previous = positionWrites[playableID]
+        previous?.cancel()
+        let value = position.map { min(max(0, $0), 1) }
+        let write = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            defer {
+                if !Task.isCancelled { positionWrites[playableID] = nil }
             }
-            logger.info("Saved playback position: id=\(playableID), position=\(clamped)")
-            lastSavedPlaybackPosition = (playableID: playableID, position: Float(clamped))
-            playbackPositionSaveToken &+= 1
-        } catch {
-            logger.error("Failed to save playback position: \(error)")
-            reportDatabaseFailureIfNeeded(operation: "save playback position", error: error)
+            do {
+                try await dbQueue.write { db in
+                    if let value {
+                        try db.execute(
+                            sql: """
+                                INSERT INTO playback_position (playableId, position, updatedAt)
+                                VALUES (?, ?, ?)
+                                ON CONFLICT(playableId)
+                                DO UPDATE SET position = excluded.position, updatedAt = excluded.updatedAt
+                                """,
+                            arguments: [playableID, Double(value), Date()]
+                        )
+                    } else {
+                        try db.execute(
+                            sql: "DELETE FROM playback_position WHERE playableId = ?",
+                            arguments: [playableID])
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                if let value {
+                    logger.info("Saved playback position: id=\(playableID), position=\(value)")
+                } else {
+                    logger.info("Deleted playback position: id=\(playableID)")
+                }
+                lastSavedPlaybackPosition = (playableID: playableID, position: value)
+                playbackPositionSaveToken &+= 1
+            } catch {
+                guard !Task.isCancelled else { return }
+                logger.error("Failed to update playback position: \(error)")
+                reportDatabaseFailureIfNeeded(operation: "update playback position", error: error)
+            }
         }
+        positionWrites[playableID] = write
+        return write
     }
 
     func loadPlaybackPosition(playableID: String) async -> Float? {
@@ -887,23 +913,6 @@ class CacheStore {
             logger.error("Failed to load playback position: \(error)")
             reportDatabaseFailureIfNeeded(operation: "load playback position", error: error)
             return nil
-        }
-    }
-
-    func deletePlaybackPosition(playableID: String) async {
-        do {
-            try await dbQueue.write { db in
-                try db.execute(
-                    sql: "DELETE FROM playback_position WHERE playableId = ?",
-                    arguments: [playableID]
-                )
-            }
-            logger.info("Deleted playback position: id=\(playableID)")
-            lastSavedPlaybackPosition = (playableID: playableID, position: nil)
-            playbackPositionSaveToken &+= 1
-        } catch {
-            logger.error("Failed to delete playback position: \(error)")
-            reportDatabaseFailureIfNeeded(operation: "delete playback position", error: error)
         }
     }
 

@@ -513,9 +513,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         startProgramBootstrapRefreshLoop()
         playbackStatus.playableID = playableForPlayback.id
         playbackStatus.rate = playbackRate
-        playbackPositionBuffers = (-1, -1)
-        playbackPositionLastRotationTime = nil
-        playbackPositionActiveBuffer = 0
+        clearPlaybackPositionBuffers()
         didApplyInitialPlaybackRestore = false
         didStartPlayback = false
         didObservePlayingForRestore = false
@@ -1673,9 +1671,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         didObservePlayingForRestore = false
         didStartPlayback = false
         didObservePlaybackProgressForRestore = false
-        playbackPositionBuffers = (-1, -1)
-        playbackPositionLastRotationTime = nil
-        playbackPositionActiveBuffer = 0
+        clearPlaybackPositionBuffers()
     }
 
     func cleanup(releasePlayer: Bool = false) {
@@ -1920,6 +1916,21 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         return true
     }
 
+    private func clearPlaybackPositionBuffers() {
+        playbackPositionBuffers = (-1, -1)
+        playbackPositionLastRotationTime = nil
+        playbackPositionActiveBuffer = 0
+    }
+
+    func discardPendingPlaybackPosition(for playableID: String) {
+        guard currentPlayable?.id == playableID else { return }
+        restoreAfterPlayingTask?.cancel()
+        restoreAfterPlayingTask = nil
+        restoreAfterPlayingTaskID = nil
+        didApplyInitialPlaybackRestore = true
+        clearPlaybackPositionBuffers()
+    }
+
     private func savePlaybackPositionIfNeeded() {
         guard let playable = currentPlayable,
             playable.source.isRestorablePositionSource
@@ -1967,12 +1978,8 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         let staleBuffer = playbackPositionActiveBuffer == 0 ? 1 : 0
         let stalePosition =
             staleBuffer == 0 ? playbackPositionBuffers.0 : playbackPositionBuffers.1
-        if stalePosition > 0, let cacheStore {
-            let playableID = playable.id
-            Task {
-                await cacheStore.savePlaybackPosition(
-                    playableID: playableID, position: stalePosition)
-            }
+        if stalePosition > 0 {
+            cacheStore?.setPlaybackPosition(stalePosition, for: playable.id)
         }
 
         // バッファをローテーション

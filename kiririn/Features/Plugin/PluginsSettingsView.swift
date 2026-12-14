@@ -738,8 +738,8 @@ struct PluginInstallConfirmationSheet: View {
                                 Text(warning)
                             } icon: {
                                 Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.orange)
                             }
-                            .foregroundStyle(.orange)
                         }
                     }
                 }
@@ -767,10 +767,10 @@ struct PluginInstallConfirmationSheet: View {
                         Button(role: .confirm) {
                             onConfirm()
                         }
+                        .tint(.primaryFill)
                     } else {
-                        Button(request.confirmButtonTitle) {
-                            onConfirm()
-                        }
+                        Button(request.confirmButtonTitle, action: onConfirm)
+                            .tint(.primaryFill)
                     }
                 }
             }

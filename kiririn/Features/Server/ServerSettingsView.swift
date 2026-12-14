@@ -52,7 +52,7 @@ struct ServerSettingsView: View {
                 "サーバーがありません",
                 systemImage: "server.rack",
                 description: Text("追加は")
-                    + Text(Image(systemName: "plus")).foregroundStyle(Color.accentColor)
+                    + Text(Image(systemName: "plus"))
                     + Text("ボタンから行えます")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -113,7 +113,7 @@ struct ServerSettingsView: View {
                 "サーバーがありません",
                 systemImage: "server.rack",
                 description: Text("追加は")
-                    + Text(Image(systemName: "plus")).foregroundStyle(Color.accentColor)
+                    + Text(Image(systemName: "plus"))
                     + Text("ボタンから行えます")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -248,18 +248,12 @@ struct ServerRowView: View {
                                 Text(statusText(state.status))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .multilineTextAlignment(.trailing)
-                                    .truncationMode(.middle)
+                            }
 
-                                if let error = state.lastError {
-                                    Text(error)
-                                        .font(.caption2)
-                                        .foregroundStyle(
-                                            state.status == .error ? .red : .orange
-                                        )
-                                        .lineLimit(2)
-                                }
+                            if let error = state.lastError {
+                                Text(error)
+                                    .font(.caption2)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
 
                             if case .oauth2(_, _, let expiryDate) = config.auth,
@@ -284,12 +278,13 @@ struct ServerRowView: View {
                 Spacer()
 
                 Toggle(
-                    "",
+                    "\(config.name)を有効にする",
                     isOn: Binding(
                         get: { isEnabled },
                         set: { onToggle($0) }
                     )
                 )
+                .tint(.primaryFill)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)

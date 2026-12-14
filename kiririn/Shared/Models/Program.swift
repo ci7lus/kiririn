@@ -35,6 +35,10 @@ nonisolated struct Program: Codable, Identifiable, Sendable, Equatable, Hashable
     var genres: [ProgramGenre]
     var updatedAt: Date?
 
+    var hasKnownEndTime: Bool {
+        duration > 0 && duration != 604_065 && endAt > startAt
+    }
+
     enum Columns {
         static let id = Column(CodingKeys.id)
         static let serverId = Column(CodingKeys.serverId)

@@ -1255,11 +1255,8 @@ class ServerManager {
 
     func serverFullDisplayName(_ serverId: String) -> String {
         let name = serverName(serverId)
-        let typeName = serverTypeName(serverId)
-        if typeName.isEmpty {
-            return name
-        }
-        return "\(name) (\(typeName))"
+        guard let type = serverType(serverId) else { return name }
+        return "\(name) (\(type.displayName))"
     }
 
     func serverName(_ serverId: String) -> String {
@@ -1270,12 +1267,8 @@ class ServerManager {
         return serverId
     }
 
-    func serverTypeName(_ serverId: String) -> String {
-        let config = configStore.configurations.first(where: { $0.id == serverId })
-        if let config {
-            return config.type.displayName
-        }
-        return ""
+    func serverType(_ serverId: String) -> ServerType? {
+        configStore.configurations.first(where: { $0.id == serverId })?.type
     }
 
     func liveProvider(for serverId: String) -> (any LiveServerProvider)? {

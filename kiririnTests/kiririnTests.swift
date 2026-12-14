@@ -272,6 +272,7 @@ struct KiririnTests {
         let timelineEnd = Date(timeIntervalSince1970: 1_200)
         let first = ProgramChannelColumnView(
             channelId: "20-10",
+            channelName: "テスト局",
             programs: [makeProgram(id: "first")],
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
@@ -286,6 +287,7 @@ struct KiririnTests {
         )
         let second = ProgramChannelColumnView(
             channelId: "20-10",
+            channelName: "テスト局",
             programs: [makeProgram(id: "second")],
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,

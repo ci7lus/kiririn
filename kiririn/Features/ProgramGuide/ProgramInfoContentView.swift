@@ -26,7 +26,7 @@ struct ProgramInfoContentView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if program.duration == 604_065 {
+            if !program.hasKnownEndTime {
                 Text(
                     "\(program.startAt.formatted(.displayDateTimeFull)) - (終了時刻未定)"
                 )

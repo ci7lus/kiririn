@@ -220,6 +220,20 @@ struct StoreBehaviorTests {
         #expect(reloaded.isEnabled("c"))
     }
 
+    @MainActor @Test func resetDiscardsPendingPositionButAllowsContinuedViewing() async throws {
+        let store = CacheStore(databaseQueue: try DatabaseQueue())
+        await store.setPlaybackPosition(0.2, for: "A").value
+        let pending = store.setPlaybackPosition(0.4, for: "A")
+        let other = store.setPlaybackPosition(0.5, for: "B")
+        await store.setPlaybackPosition(nil, for: "A").value
+        await other.value
+        #expect(pending.isCancelled)
+        #expect(await store.loadPlaybackPosition(playableID: "A") == nil)
+        #expect(await store.loadPlaybackPosition(playableID: "B") == 0.5)
+        await store.setPlaybackPosition(0.6, for: "A").value
+        #expect(await store.loadPlaybackPosition(playableID: "A") == 0.6)
+    }
+
     @MainActor @Test func cacheStorePersistsLastProgramFullFetchDates() async throws {
         let dbQueue = try DatabaseQueue()
         let store = CacheStore(databaseQueue: dbQueue)

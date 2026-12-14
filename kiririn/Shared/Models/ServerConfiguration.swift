@@ -15,6 +15,15 @@ nonisolated enum ServerType: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    var shortDisplayName: String {
+        switch self {
+        case .mirakurun: return displayName
+        case .epgstation: return "EPGS"
+        case .googledrive: return "Drive"
+        case .konomitv: return "KTV"
+        }
+    }
+
     var requiresBaseURL: Bool {
         switch self {
         case .googledrive: return false

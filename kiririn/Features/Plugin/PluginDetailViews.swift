@@ -22,23 +22,27 @@ struct PluginEditSheet: View {
                 playerState: playerState,
                 pluginID: pluginID
             )
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    if #available(iOS 26, macOS 26, *) {
-                        Button(role: .close) {
-                            onDismiss()
-                        }
-                    } else {
-                        Button("閉じる") {
-                            onDismiss()
-                        }
-                    }
-                }
-            }
+            .toolbar { PluginCloseButton(action: onDismiss) }
         }
         #if os(macOS)
             .frame(minWidth: 420, minHeight: 480)
         #endif
+    }
+}
+
+private struct PluginCloseButton: ToolbarContent {
+    let action: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .confirmationAction) {
+            if #available(iOS 26, macOS 26, *) {
+                Button(role: .close, action: action)
+                    .tint(.primaryFill)
+            } else {
+                Button("閉じる", action: action)
+                    .tint(.primaryFill)
+            }
+        }
     }
 }
 
@@ -66,12 +70,13 @@ struct PluginRowView: View {
                 Spacer()
 
                 Toggle(
-                    "",
+                    "\(plugin.name)を有効にする",
                     isOn: Binding(
                         get: { plugin.isEnabled },
                         set: { onToggle($0) }
                     )
                 )
+                .tint(.primaryFill)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -113,16 +118,14 @@ struct PluginRowView: View {
     private var blockedBadge: some View {
         Text("ブロック中")
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(.orange)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(.orange.opacity(0.14), in: Capsule())
+            .background(.quaternary, in: Capsule())
     }
 
     private var blockedDescription: some View {
         Text("内容確認が必要なため無効化されています")
             .font(.caption)
-            .foregroundStyle(.orange)
     }
 }
 
@@ -209,7 +212,7 @@ struct PluginManifestInfoSections: View {
             if let link = info.homepageURL, let url = URL(string: link) {
                 LabeledContent("リンク") {
                     Link(link, destination: url)
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(Color.accentText)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -262,10 +265,11 @@ struct PluginManifestInfoSections: View {
             } label: {
                 LabeledContent("署名") {
                     HStack(spacing: 8) {
-                        let color = Self.signatureColor(for: info.packageAuthentication.state)
+                        let color: Color =
+                            info.packageAuthentication.state == .verified ? .green : .secondary
                         Text(info.packageAuthentication.state.localizedTitle)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(color)
+                            .foregroundStyle(.primary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(color.opacity(0.12), in: Capsule())
@@ -323,28 +327,6 @@ struct PluginManifestInfoSections: View {
             ?? signer.distinguishedName
     }
 
-    fileprivate static func signatureColor(for state: APKAuthenticationState) -> Color {
-        switch state {
-        case .unsigned:
-            return .secondary
-        case .verified:
-            return .green
-        case .selfSigned:
-            return .secondary
-        case .revoked:
-            return .secondary
-        }
-    }
-
-    fileprivate static func signatureWarningColor(for state: APKAuthenticationState) -> Color {
-        switch state {
-        case .revoked:
-            return .red
-        default:
-            return .orange
-        }
-    }
-
     fileprivate static func signerCommonName(from distinguishedName: String) -> String? {
         distinguishedName
             .split(separator: ",")
@@ -377,12 +359,10 @@ struct PluginSignatureDetailView: View {
                             Text(warning)
                         } icon: {
                             Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(
+                                    info.packageAuthentication.state == .revoked ? .red : .orange
+                                )
                         }
-                        .foregroundStyle(
-                            PluginManifestInfoSections.signatureWarningColor(
-                                for: info.packageAuthentication.state
-                            )
-                        )
                     }
                 }
             }
@@ -542,7 +522,6 @@ private struct PluginDetailView: View {
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .font(.footnote)
-                .foregroundStyle(.orange)
             }
         }
     }
@@ -966,19 +945,7 @@ private struct PluginUpdateCompletionSheet: View {
             }
             .formStyle(.grouped)
             .navigationTitle("アップデート完了")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    if #available(iOS 26, macOS 26, *) {
-                        Button(role: .close) {
-                            onDismiss()
-                        }
-                    } else {
-                        Button("閉じる") {
-                            onDismiss()
-                        }
-                    }
-                }
-            }
+            .toolbar { PluginCloseButton(action: onDismiss) }
         }
         #if os(macOS)
             .frame(minWidth: 420, minHeight: 220)

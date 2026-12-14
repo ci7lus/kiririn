@@ -251,6 +251,7 @@ struct ServiceListView: View {
             nextProgram: item.nextProgram,
             hasDifferentChildProgram: item.hasDifferentChildProgram,
             isFavorite: manager.isFavorite(item.service),
+            needsReconnection: reconnectionState.isAwaitingReconnection,
             logoImage: manager.logoImage(for: item.service)
         ) {
             if reconnectionState.needsReconnection {
@@ -261,7 +262,6 @@ struct ServiceListView: View {
         } onToggleFavorite: {
             Task { await manager.toggleFavorite(item.service) }
         }
-        .opacity(reconnectionState.isAwaitingReconnection ? 0.45 : 1)
         .playbackServerSelectionDialog(
             service: item.service,
             selectedService: $serviceSelectionForPlayback,
@@ -1057,6 +1057,7 @@ struct ServiceRowView: View {
     let nextProgram: Program?
     let hasDifferentChildProgram: Bool
     let isFavorite: Bool
+    let needsReconnection: Bool
     let logoImage: PlatformImage?
     let onTap: () -> Void
     let onToggleFavorite: () -> Void
@@ -1071,8 +1072,13 @@ struct ServiceRowView: View {
             Button(action: onToggleFavorite) {
                 Image(systemName: isFavorite ? "star.fill" : "star")
                     .imageScale(.medium)
-                    .foregroundStyle(isFavorite ? .yellow : .secondary)
-                    .frame(width: 28, height: 28)
+                    .foregroundStyle(isFavorite ? Color.favorite : .secondary)
+                    #if os(iOS)
+                        .frame(width: 44, height: 44)
+                    #else
+                        .frame(width: 28, height: 28)
+                    #endif
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isFavorite ? "お気に入り解除" : "お気に入り追加")
@@ -1125,6 +1131,10 @@ struct ServiceRowView: View {
 
                     HStack(alignment: .center, spacing: 8) {
                         serviceLogoView
+                        if needsReconnection {
+                            Image(systemName: "wifi.slash")
+                                .accessibilityLabel("再接続が必要です")
+                        }
 
                         Text(service.name)
                             .font(.footnote)
