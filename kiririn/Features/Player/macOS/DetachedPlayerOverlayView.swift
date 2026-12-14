@@ -133,20 +133,15 @@
 
                     bmlReceivingOverlay(scale: overlayScale)
 
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .gesture(WindowDragGesture())
-                        .simultaneousGesture(
-                            SpatialTapGesture()
-                                .onEnded { tap in
-                                    handleBackgroundTap(at: tap.location)
-                                }
-                        )
-                        .contextMenu {
-                            Toggle("最前面に固定", isOn: $isAlwaysOnTop)
-                                .disabled(isPlayerFullscreen)
-                                .selectionDisabled(isPlayerFullscreen)
-                        }
+                    PlayerWindowDragSurface_macOS(onClick: handleBackgroundTap) {
+                        lastBackgroundTap = nil
+                        activationTapSuppressionDeadline = nil
+                    }
+                    .contextMenu {
+                        Toggle("最前面に固定", isOn: $isAlwaysOnTop)
+                            .disabled(isPlayerFullscreen)
+                            .selectionDisabled(isPlayerFullscreen)
+                    }
 
                     controllerOverlay(scale: overlayScale)
                         .opacity(isControllerVisible ? 1 : 0)

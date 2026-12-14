@@ -57,7 +57,6 @@
                     }
                 }
             }
-            .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $selectedProgram) { selection in
                 ProgramGuideProgramDetailSheetView(selection: selection) {
                     selectedProgram = nil

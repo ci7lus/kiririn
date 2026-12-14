@@ -8,6 +8,7 @@ struct BMLRemoteControlView: View {
     let playerState: PlayerState
     var layout: Layout = .panel
     var showsDataButton = true
+    var verticalSpacing: CGFloat?
 
     var body: some View {
         BMLRemoteControlPad(
@@ -16,7 +17,8 @@ struct BMLRemoteControlView: View {
                 isDataButtonEnabled: playerState.bmlAvailable,
                 enabledGroups: playerState.bmlContentVisible ? usedKeyGroups : []
             ),
-            showsDataButton: showsDataButton
+            showsDataButton: showsDataButton,
+            verticalSpacing: verticalSpacing
         ) { key in
             _ = playerState.pressBMLKey(key)
         }

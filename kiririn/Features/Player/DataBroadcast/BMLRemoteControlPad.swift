@@ -11,6 +11,7 @@ struct BMLRemoteControlPad: View {
     let layout: Layout
     let availability: BMLRemoteControlAvailability
     var showsDataButton = true
+    var verticalSpacing: CGFloat?
     let onPress: (ARIBRemoteKey) -> Void
 
     private var buttonHeight: CGFloat {
@@ -45,7 +46,7 @@ struct BMLRemoteControlPad: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: verticalSpacing ?? 10) {
             dataButtonRow
             arrowPad
             colorButtonRow
@@ -78,7 +79,7 @@ struct BMLRemoteControlPad: View {
     }
 
     private var arrowPad: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: verticalSpacing ?? 6) {
             arrowKey("chevron.up", label: "上", key: .up, help: "⌥↑")
             HStack(spacing: 6) {
                 arrowKey("chevron.left", label: "左", key: .left, help: "⌥←")
@@ -142,7 +143,7 @@ struct BMLRemoteControlPad: View {
     }
 
     private var digitGrid: some View {
-        Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+        Grid(horizontalSpacing: 6, verticalSpacing: verticalSpacing ?? 6) {
             ForEach(0..<4) { row in
                 GridRow {
                     ForEach(1..<4) { column in

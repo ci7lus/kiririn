@@ -1184,10 +1184,19 @@ struct PlayerOverlayView_iOS: View {
     }
 
     @ViewBuilder
+    private func lowerContextList<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if #available(iOS 26, *) {
+            content().scrollEdgeEffectHidden(for: .top)
+        } else {
+            content()
+        }
+    }
+
+    @ViewBuilder
     private var lowerContextView: some View {
         TabView(selection: $lowerTabSelection) {
             if isLivePlayback {
-                NavigationStack {
+                lowerContextList {
                     PlayerProgramScheduleView(
                         service: livePlaybackService,
                         manager: manager,
@@ -1200,7 +1209,7 @@ struct PlayerOverlayView_iOS: View {
                 }
             }
 
-            NavigationStack {
+            lowerContextList {
                 CaptionHistoryView(playerState: playerState)
             }
             .tag("caption")
@@ -1214,11 +1223,12 @@ struct PlayerOverlayView_iOS: View {
                         ScrollView {
                             BMLRemoteControlView(
                                 playerState: playerState,
-                                layout: .touch
+                                layout: .touch,
+                                verticalSpacing: 4
                             )
                             .padding(.horizontal)
-                            .padding(.top, 24)
-                            .padding(.bottom, collapsedBarReservedBottomHeight / 2)
+                            .padding(.top, 8)
+                            .padding(.bottom, collapsedBarReservedBottomHeight)
                         }
                         .scrollIndicators(.hidden)
                         .navigationBarTitleDisplayMode(.inline)
