@@ -5,6 +5,7 @@ import Testing
 
 @testable import kiririn
 
+@Suite(IsolatedAppStorage())
 struct PluginSignatureBehaviorTests {
 
     @Test
@@ -39,7 +40,7 @@ struct PluginSignatureBehaviorTests {
         #expect(!plugin.canCheckForUpdates)
     }
 
-    @Test func remoteUpdateRejectsUnsignedInstalledPackageBeforeFetching() async {
+    @MainActor @Test func remoteUpdateRejectsUnsignedInstalledPackageBeforeFetching() async {
         let suiteName = "kiririn.plugin.signature.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }

@@ -9,6 +9,13 @@
     }
   ],
   "defaultOptions" : {
+    "environmentVariableEntries" : [
+      {
+        "isEnabled" : true,
+        "key" : "KIRIRIN_TEST_MODE",
+        "value" : "1"
+      }
+    ],
     "performanceAntipatternCheckerEnabled" : true,
     "targetForVariableExpansion" : {
       "containerPath" : "container:kiririn.xcodeproj",
@@ -26,7 +33,6 @@
       }
     },
     {
-      "parallelizable" : false,
       "target" : {
         "containerPath" : "container:kiririn.xcodeproj",
         "identifier" : "105FC5922E9EAD3200EA8BCF",

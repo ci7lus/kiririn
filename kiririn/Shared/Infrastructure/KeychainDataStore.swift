@@ -1,7 +1,10 @@
 import Foundation
 import Security
+import Synchronization
 
 nonisolated struct KeychainDataStore: Sendable {
+    private let testStorage = AppEnvironment.testStorage
+
     enum Accessibility: Sendable {
         case afterFirstUnlock
         case afterFirstUnlockThisDeviceOnly
@@ -21,6 +24,9 @@ nonisolated struct KeychainDataStore: Sendable {
     let accessibility: Accessibility
 
     func load(account: String) throws -> Data? {
+        if let testStorage {
+            return testStorage.credentials.withLock { $0[service]?[account] }
+        }
         var query = baseQuery(account: account)
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
@@ -37,6 +43,10 @@ nonisolated struct KeychainDataStore: Sendable {
     }
 
     func save(_ data: Data, account: String) throws {
+        if let testStorage {
+            testStorage.credentials.withLock { $0[service, default: [:]][account] = data }
+            return
+        }
         let query = baseQuery(account: account)
         let attributes: [CFString: Any] = [
             kSecValueData: data,
@@ -61,6 +71,10 @@ nonisolated struct KeychainDataStore: Sendable {
     }
 
     func delete(account: String) throws {
+        if let testStorage {
+            testStorage.credentials.withLock { $0[service]?[account] = nil }
+            return
+        }
         let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainDataStoreError.operationFailed(status)

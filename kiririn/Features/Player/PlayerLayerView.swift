@@ -192,8 +192,8 @@ import VLCKit
 
         func pictureInPictureReady() -> (((any VLCPictureInPictureWindowControlling)?) -> Void)! {
             { [weak self] controller in
-                guard let self else { return }
-                DispatchQueue.main.async {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
                     self.pipController = controller
                     self.onPipAvailableChanged?(controller != nil)
                     controller?.stateChangeEventHandler = { [weak self] isStarted in

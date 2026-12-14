@@ -37,7 +37,7 @@ final class GlobalCaptureHotKeyManager {
         hotKey = nil
     }
 
-    func reloadFromDefaults(_ defaults: UserDefaults = .standard) {
+    func reloadFromDefaults(_ defaults: UserDefaults = AppEnvironment.defaults) {
         let configuration = Self.loadFromDefaults(defaults)
         apply(configuration: configuration)
     }
@@ -73,7 +73,7 @@ final class GlobalCaptureHotKeyManager {
         hotKey = newHotKey
     }
 
-    static func loadFromDefaults(_ defaults: UserDefaults = .standard)
+    static func loadFromDefaults(_ defaults: UserDefaults = AppEnvironment.defaults)
         -> GlobalCaptureHotKeyConfiguration
     {
         let keyCodeValue = defaults.object(forKey: defaultsKeyCodeKey) as? Int

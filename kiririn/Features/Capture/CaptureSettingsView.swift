@@ -9,9 +9,11 @@ struct CaptureSettingsView: View {
     @State private var isShowingClearHistoryFailureAlert = false
 
     #if os(macOS)
-        @AppStorage(GlobalCaptureHotKeyManager.defaultsKeyCodeKey) private
+        @AppStorage(GlobalCaptureHotKeyManager.defaultsKeyCodeKey, store: AppEnvironment.defaults)
+        private
             var globalCaptureHotKeyKeyCode = -1
-        @AppStorage(GlobalCaptureHotKeyManager.defaultsModifiersKey) private
+        @AppStorage(GlobalCaptureHotKeyManager.defaultsModifiersKey, store: AppEnvironment.defaults)
+        private
             var globalCaptureHotKeyModifiers = 0
         @State private var isCapturingGlobalCaptureHotKey = false
     #endif

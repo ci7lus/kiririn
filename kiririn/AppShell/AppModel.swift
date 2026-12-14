@@ -13,7 +13,7 @@ final class AppModel {
 
     private static let loggingBootstrapToken: Void = {
         LoggingSystem.bootstrap { label in
-            var handler = StreamLogHandler.standardOutput(label: label)
+            var handler = CredentialRedactingLogHandler(label: label)
             #if DEBUG
                 handler.logLevel = .debug
             #else
@@ -114,7 +114,9 @@ final class AppModel {
             guard let self else { return }
             let cacheStore = CacheStore()
             await installCacheStore(cacheStore)
-            await manager.connectAll()
+            if !AppEnvironment.isTesting {
+                await manager.connectAll()
+            }
             let states = manager.connectionStates
                 .map { "\($0.key):\($0.value.status.rawValue)" }
                 .sorted()

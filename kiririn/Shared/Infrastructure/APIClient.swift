@@ -239,9 +239,6 @@ extension APIClient {
         if let contentType, !contentType.isEmpty {
             detailParts.append("contentType=\(contentType)")
         }
-        if let responseBody {
-            detailParts.append("response=\(responseBody)")
-        }
 
         return APIHTTPErrorDiagnostic(
             statusCode: response.statusCode,
@@ -286,9 +283,6 @@ extension APIClient {
         detailParts.append("reason=\(reason)")
         if let errorIndex {
             detailParts.append("errorIndex=\(errorIndex)")
-        }
-        if let diagnosticSnippet {
-            detailParts.append("snippet=\(diagnosticSnippet)")
         }
 
         return APIDecodingDiagnostic(
@@ -394,6 +388,11 @@ extension APIClient {
         let lowerBound = max(0, clampedIndex - radius)
         let upperBound = min(data.count, clampedIndex + radius + 1)
         let slice = Data(data[lowerBound..<upperBound])
+        let text = sanitizedText(from: slice)
+        let masked = CredentialRedactingLogHandler.redact(text)
+        let range = "offset=\(index) range=\(lowerBound)..<\(upperBound)"
+        // 認証情報を伏せた部分は元のバイト列からも復元できてしまう。
+        guard masked == text else { return "\(range) text=\(masked)" }
         let bytes = Array(slice)
         let highlightedOffset = clampedIndex - lowerBound
         let hex = bytes.enumerated().map { offset, byte in
@@ -401,8 +400,7 @@ extension APIClient {
             return offset == highlightedOffset ? "[\(byteText)]" : byteText
         }.joined(separator: " ")
 
-        return
-            "offset=\(index) range=\(lowerBound)..<\(upperBound) text=\(sanitizedText(from: slice)) hex=\(hex)"
+        return "\(range) text=\(text) hex=\(hex)"
     }
 
     private nonisolated static func sanitizedText(from data: Data) -> String {
@@ -490,12 +488,15 @@ extension APIClient {
     }
 }
 
-nonisolated enum APIError: Error, Sendable, LocalizedError {
+nonisolated enum APIError: Error, Sendable, LocalizedError, CustomStringConvertible {
     case invalidURL
     case invalidResponse
     case httpError(statusCode: Int, diagnostic: APIHTTPErrorDiagnostic?)
     case decodingError(APIDecodingDiagnostic)
     case notFound
+
+    // エラーをログに埋め込む場合も、画面表示用のレスポンス本文やバイト列を含めない。
+    var description: String { briefDescription }
 
     var errorDescription: String? {
         switch self {

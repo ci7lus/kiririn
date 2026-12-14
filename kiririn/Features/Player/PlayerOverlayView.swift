@@ -34,7 +34,8 @@ struct PlayerOverlayView_iOS: View {
     private static let expandedSeekThumbHitHeight: CGFloat = 44
 
     @State var playerState: PlayerState
-    @AppStorage(DataBroadcastSettings.enabledKey) private var isDataBroadcastEnabled = false
+    @AppStorage(DataBroadcastSettings.enabledKey, store: AppEnvironment.defaults) private
+        var isDataBroadcastEnabled = false
     @Environment(\.self) private var environment
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #if os(macOS)

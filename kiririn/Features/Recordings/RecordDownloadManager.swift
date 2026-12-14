@@ -128,7 +128,7 @@ final class RecordDownloadManager {
         }
         downloadProgressByItemId[encodedId] = 0.0
 
-        Task { @MainActor in
+        Task { @MainActor [self] in
             let fallbackVideoFileName = "\(encodedId).ts"
             let recordData = (try? JSONEncoder().encode(record)) ?? Data()
 
@@ -180,7 +180,7 @@ final class RecordDownloadManager {
                 defer { progressObservation?.invalidate() }
 
                 let (tempFileURL, response) = try await withCheckedThrowingContinuation {
-                    (continuation: CheckedContinuation<(URL, URLResponse), Error>) in
+                    [self] (continuation: CheckedContinuation<(URL, URLResponse), Error>) in
 
                     let task = URLSession.kiririnShared.downloadTask(with: request) {
                         tempURL, resp, error in

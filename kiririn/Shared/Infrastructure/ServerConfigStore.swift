@@ -10,7 +10,7 @@ class ServerConfigStore {
     var configurations: [ServerConfiguration] = []
     var enabledStates: [String: Bool] = [:]
 
-    init(localDefaults: UserDefaults = .standard) {
+    init(localDefaults: UserDefaults = AppEnvironment.defaults) {
         self.localDefaults = localDefaults
         loadConfigurations()
     }

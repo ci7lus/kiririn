@@ -8,7 +8,7 @@ struct PluginInstallDeepLinkTests {
         let url = try #require(
             URL(
                 string:
-                    "kiririn://plugins/?updateManifestUrl=https://cdn.jsdelivr.net/gh/ci7lus/kiririn-plugins@main/update.json&manifestID=io.github.ci7lus.kiririn-plugins.nicojk"
+                    "kiririn://plugins/?updateManifestUrl=https://plugins.test/gh/ci7lus/kiririn-plugins@main/update.json&manifestID=io.github.ci7lus.kiririn-plugins.nicojk"
             ))
         let components = try #require(
             URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -17,7 +17,7 @@ struct PluginInstallDeepLinkTests {
 
         #expect(
             request.updateManifestURL.absoluteString
-                == "https://cdn.jsdelivr.net/gh/ci7lus/kiririn-plugins@main/update.json"
+                == "https://plugins.test/gh/ci7lus/kiririn-plugins@main/update.json"
         )
         #expect(request.manifestID == "io.github.ci7lus.kiririn-plugins.nicojk")
     }

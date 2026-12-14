@@ -2,6 +2,10 @@ import Foundation
 
 nonisolated enum LocalRecordPath {
     static var directoryURL: URL {
+        if let storage = AppEnvironment.testStorage {
+            return storage.directory.appendingPathComponent(
+                "Downloads", isDirectory: true)
+        }
         #if os(iOS)
             let documentsURL = FileManager.default.urls(
                 for: .documentDirectory, in: .userDomainMask

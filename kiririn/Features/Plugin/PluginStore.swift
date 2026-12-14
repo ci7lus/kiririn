@@ -255,7 +255,7 @@ class PluginStore {
     }
 
     init(
-        defaults: UserDefaults = .standard,
+        defaults: UserDefaults = AppEnvironment.defaults,
         fileManager: FileManager = .default,
         pluginDirectoryURL: URL? = nil,
         packageSignatureVerifier: ApkSignatureVerifierKit =
@@ -271,6 +271,8 @@ class PluginStore {
             ?? fileManager.temporaryDirectory
         self.pluginDirectoryURL =
             pluginDirectoryURL
+            ?? AppEnvironment.testStorage?.directory.appendingPathComponent(
+                "Plugins", isDirectory: true)
             ?? applicationSupportDirectory.appending(
                 path: Self.pluginDirectoryName,
                 directoryHint: .isDirectory

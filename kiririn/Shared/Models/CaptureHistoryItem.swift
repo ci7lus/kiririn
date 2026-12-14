@@ -71,13 +71,11 @@ struct CaptureHistoryItem: Identifiable, Codable, Equatable, FetchableRecord, Pe
         )
     }
 
-    private static let documentsURL = URL.documentsDirectory
-
     private static func resolveURL(path: String) -> URL {
         if path.hasPrefix("/") {
             return URL(fileURLWithPath: path)
         } else {
-            return documentsURL.appendingPathComponent(path)
+            return AppEnvironment.documentsDirectory.appendingPathComponent(path)
         }
     }
 

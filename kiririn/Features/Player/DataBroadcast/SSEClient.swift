@@ -29,6 +29,7 @@ nonisolated final class SSEClient: Sendable {
 
     init() {
         let config = URLSessionConfiguration.default
+        config.blockNetworkInTests()
         // SSE connections are long-lived for as long as the player keeps the
         // service tuned; don't let URLSession's default request/resource
         // timeouts tear the stream down mid-broadcast.
@@ -48,6 +49,7 @@ nonisolated final class SSEClient: Sendable {
                     }
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
+                    logger.info("SSE stream opening: \(url)")
                     let (bytes, response) = try await session.bytes(for: request)
                     if let http = response as? HTTPURLResponse {
                         guard (200...299).contains(http.statusCode) else {
@@ -55,7 +57,7 @@ nonisolated final class SSEClient: Sendable {
                                 throwing: SSEClientError.httpError(statusCode: http.statusCode))
                             return
                         }
-                        logger.info("SSE stream opened (status \(http.statusCode)): \(url)")
+                        logger.info("SSE stream opened (status \(http.statusCode))")
                     }
 
                     var lineBuffer = Data()

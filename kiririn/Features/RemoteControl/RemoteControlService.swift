@@ -89,7 +89,7 @@ final class RemoteControlService {
     private var processedCommandResponses: [UUID: RemoteCommandResponse] = [:]
     private var processedCommandOrder: [UUID] = []
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = AppEnvironment.defaults) {
         self.defaults = defaults
         let trustedPeerStore = RemoteTrustedPeerStore()
         self.trustedPeerStore = trustedPeerStore

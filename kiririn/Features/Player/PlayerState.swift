@@ -463,6 +463,8 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     func play(playable: Playable) {
+        // VLCはURLProtocolを経由せず、ローカルのプレイリストからも通信できる。
+        guard !AppEnvironment.isTesting else { return }
         let previousPlayableID = currentPlayable?.id
         cleanup(releasePlayer: true)
         let previousPlayerTeardownTask = playerTeardownTask
@@ -600,12 +602,13 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                     self.player === player
                 else { return }
             #endif
+            self.logger.debug("play(playable: \(activePlayable.streamURL))")
             guard let media = VLCMedia(url: activePlayable.streamURL) else {
+                self.logger.error("failed to create playback media")
                 self.isPlaying = false
                 self.isPlaybackLoading = false
                 return
             }
-            self.logger.debug("play(playable: \(activePlayable.streamURL))")
 
             for (key, value) in activePlayable.headers {
                 media.addHTTPHeader(withName: key, value: value)
@@ -1739,7 +1742,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         dataBroadcastSession?.stop()
         dataBroadcastSession = nil
 
-        guard UserDefaults.standard.bool(forKey: DataBroadcastSettings.enabledKey) else {
+        guard AppEnvironment.defaults.bool(forKey: DataBroadcastSettings.enabledKey) else {
             return
         }
         guard case .liveService = currentPlayable?.source else { return }
@@ -2339,8 +2342,10 @@ extension PlayerState {
             // （.buffering はライブ視聴中に高頻度で発火する）
             switch state {
             case .opening:
+                logger.info("playback opening")
                 setPlaybackLoadingIfChanged(!didStartPlayback)
             case .playing:
+                if !didObservePlayingForRestore { logger.info("playback started") }
                 didStartPlayback = true
                 setPlaybackLoadingIfChanged(false)
                 setPlayingIfChanged(true)
@@ -2354,6 +2359,7 @@ extension PlayerState {
                 // instead of racing it into creating a second one.
                 dataBroadcastSession?.startIfIdle()
             case .error:
+                logger.error("playback failed")
                 setPlaybackLoadingIfChanged(false)
                 setPlayingIfChanged(false)
                 playbackErrorMessage = resolvePlaybackErrorMessage(
