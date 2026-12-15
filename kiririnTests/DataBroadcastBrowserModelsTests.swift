@@ -19,6 +19,19 @@ import Testing
         #expect(BMLPageIdentity.page(of: nil) == nil)
     }
 
+    @MainActor @Test func reusedBridgeRequestIDStartsANewInput() {
+        func request() -> DataBroadcastSession.InputRequest {
+            .init(
+                bridgeRequestID: 1, characterType: "number", maxLength: 4, value: "",
+                isSecure: false)
+        }
+
+        let first = request()
+        let next = request()
+        #expect(first.bridgeRequestID == next.bridgeRequestID)
+        #expect(first.id != next.id)
+    }
+
     @Test func mmtFullScreenVideoStaysCenteredInPortrait() {
         let layout = MMTDisplayLayout(
             aspectRatio: 16.0 / 9, unitVideoRect: CGRect(x: 0, y: 0, width: 1, height: 1))

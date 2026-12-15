@@ -302,23 +302,7 @@ struct PlayerOverlayView_iOS: View {
             guard let request = playerState.seekFeedbackRequest else { return }
             showSeekFeedback(text: request.text, duration: request.duration)
         }
-        .sheet(
-            item: Binding<DataBroadcastSession.InputRequest?>(
-                get: { playerState.dataBroadcastSession?.inputRequest },
-                set: { _ in }
-            )
-        ) { (request: DataBroadcastSession.InputRequest) in
-            BMLTextInputView(
-                request: request,
-                onSubmit: {
-                    playerState.dataBroadcastSession?.submitInput($0, requestId: request.id)
-                },
-                onCancel: {
-                    playerState.dataBroadcastSession?.cancelInput(requestId: request.id)
-                }
-            )
-            .presentationDetents([request.isMultiline ? .medium : .height(260)])
-        }
+        .background { BMLTextInputView(session: playerState.dataBroadcastSession) }
         .modifier(PlayerOperationErrorAlert(playerState: playerState))
         .onChange(of: playerState.isRecording) { oldValue, newValue in
             if newValue {

@@ -1,98 +1,92 @@
 import SwiftUI
+import WebKit
 
 struct BMLTextInputView: View {
-    let request: DataBroadcastSession.InputRequest
-    let onSubmit: (String) -> Void
-    let onCancel: () -> Void
+    let session: DataBroadcastSession?
 
-    @State private var text: String
-    @FocusState private var isFocused: Bool
-
-    init(
-        request: DataBroadcastSession.InputRequest,
-        onSubmit: @escaping (String) -> Void,
-        onCancel: @escaping () -> Void
-    ) {
-        self.request = request
-        self.onSubmit = onSubmit
-        self.onCancel = onCancel
-        _text = State(initialValue: request.value)
-    }
+    @State private var isPresented = false
+    @State private var text = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("文字入力")
-                .font(.headline)
-
-            inputField
-                .focused($isFocused)
-
-            HStack {
-                Text(inputDescription)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if request.maxLength > 0 {
-                    Text("最大\(request.maxLength)文字")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        let request = session?.inputRequest
+        Color.clear
+            .alert("文字入力", isPresented: $isPresented, presenting: request) { request in
+                let submit: () -> Void = { session?.submitInput(text, requestId: request.id) }
+                Group {
+                    if request.isSecure {
+                        SecureField("パスワード", text: $text)
+                    } else {
+                        TextField("入力内容", text: $text)
+                    }
                 }
-            }
+                #if os(iOS)
+                    .keyboardType(request.keyboardType)
+                    .textInputAutocapitalization(.never)
+                #endif
+                .autocorrectionDisabled()
+                .onSubmit(submit)
 
-            HStack {
-                Spacer()
-                Button("キャンセル", role: .cancel, action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                Button("決定") { onSubmit(text) }
-                    .keyboardShortcut(.defaultAction)
+                Button("キャンセル", role: .cancel) { session?.cancelInput(requestId: request.id) }
+                Button("決定", action: submit)
                     #if os(macOS)
-                        .tint(.primaryFill)
-                        .foregroundStyle(.white)
+                        .keyboardShortcut(.defaultAction)
                     #endif
+            } message: { request in
+                Text(request.inputDescription)
+            }
+            .task(id: request?.id) {
+                isPresented = false
+                guard let request else {
+                    text = ""
+                    return
+                }
+                // 入力要求が続くときは、前のアラートが閉じてから次を表示する。
+                if let window = session?.webView.window {
+                    #if os(macOS)
+                        if window.attachedSheet != nil {
+                            let dismissals = NotificationCenter.default.notifications(
+                                named: NSWindow.didEndSheetNotification, object: window
+                            )
+                            for await _ in dismissals { break }
+                        }
+                    #else
+                        while window.rootViewController?.presentedViewController
+                            is UIAlertController
+                        {
+                            guard !Task.isCancelled else { return }
+                            try? await Task.sleep(for: .milliseconds(50))
+                        }
+                    #endif
+                }
+                guard !Task.isCancelled else { return }
+                text = request.value
+                isPresented = true
+            }
+    }
+}
+
+extension DataBroadcastSession.InputRequest {
+    fileprivate var inputDescription: String {
+        let characters =
+            switch characterType {
+            case "number": "半角数字"
+            case "alphabet": "半角英字・記号"
+            case "hankaku": "半角英数字・記号"
+            case "zenkaku": "全角文字"
+            case "katakana": "全角カタカナ"
+            case "hiragana": "ひらがな"
+            default: "文字を入力してください"
+            }
+        return maxLength > 0 ? "\(characters)（最大\(maxLength)文字）" : characters
+    }
+
+    #if os(iOS)
+        fileprivate var keyboardType: UIKeyboardType {
+            switch characterType {
+            case "number": .asciiCapableNumberPad
+            case "alphabet", "hankaku": .asciiCapable
+            default: .default
             }
         }
-        .padding(24)
-        .frame(maxWidth: 440)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(.white.opacity(0.15))
-        }
-        .shadow(color: .black.opacity(0.45), radius: 24, y: 8)
-        .task(id: request.id) {
-            isFocused = true
-        }
-    }
-
-    @ViewBuilder
-    private var inputField: some View {
-        if request.isSecure {
-            SecureField("", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { onSubmit(text) }
-        } else if request.isMultiline {
-            TextEditor(text: $text)
-                .font(.body)
-                .frame(height: 120)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(.black.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
-        } else {
-            TextField("", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit { onSubmit(text) }
-        }
-    }
-
-    private var inputDescription: String {
-        switch request.characterType {
-        case "number": "半角数字"
-        case "alphabet": "半角英字・記号"
-        case "hankaku": "半角英数字・記号"
-        case "zenkaku": "全角文字"
-        case "katakana": "全角カタカナ"
-        case "hiragana": "ひらがな"
-        default: "文字を入力してください"
-        }
-    }
+    #endif
 }

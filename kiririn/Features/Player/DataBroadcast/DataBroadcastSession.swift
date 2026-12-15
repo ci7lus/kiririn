@@ -25,13 +25,13 @@ final class DataBroadcastSession {
     }
 
     struct InputRequest: Identifiable, Equatable {
-        let id: Int
+        // ページの再読み込みでJavaScript側のIDが再利用されるため、入力画面では要求ごとにUUIDを使う。
+        let id = UUID()
+        let bridgeRequestID: Int
         let characterType: String
-        let allowedCharacters: String?
         let maxLength: Int
         let value: String
         let isSecure: Bool
-        let isMultiline: Bool
     }
 
     enum Status: Equatable {
@@ -1220,18 +1220,22 @@ final class DataBroadcastSession {
         post(#"{"type":"key","action":"\#(down ? "down" : "up")","aribKeyCode":\#(aribKeyCode)}"#)
     }
 
-    func submitInput(_ value: String, requestId: Int) {
-        guard inputRequest?.id == requestId else { return }
-        inputRequest = nil
+    func submitInput(_ value: String, requestId: InputRequest.ID) {
+        guard let bridgeRequestID = takeInputRequest(id: requestId) else { return }
         post(
-            #"{"type":"inputResult","requestId":\#(requestId),"value":\#(Self.jsonEscapedString(value))}"#
+            #"{"type":"inputResult","requestId":\#(bridgeRequestID),"value":\#(Self.jsonEscapedString(value))}"#
         )
     }
 
-    func cancelInput(requestId: Int) {
-        guard inputRequest?.id == requestId else { return }
+    func cancelInput(requestId: InputRequest.ID) {
+        guard let bridgeRequestID = takeInputRequest(id: requestId) else { return }
+        post(#"{"type":"inputCancel","requestId":\#(bridgeRequestID)}"#)
+    }
+
+    private func takeInputRequest(id: InputRequest.ID) -> Int? {
+        guard let request = inputRequest, request.id == id else { return nil }
         inputRequest = nil
-        post(#"{"type":"inputCancel","requestId":\#(requestId)}"#)
+        return request.bridgeRequestID
     }
 
     private func post(_ json: String) {
@@ -1635,8 +1639,7 @@ final class DataBroadcastSession {
                 let characterType = body["characterType"] as? String,
                 let maxLength = body["maxLength"] as? Int,
                 let value = body["value"] as? String,
-                let inputMode = body["inputMode"] as? String,
-                let multiline = body["multiline"] as? Bool
+                let inputMode = body["inputMode"] as? String
             else {
                 logger.warning("invalid BML input request")
                 return
@@ -1646,17 +1649,15 @@ final class DataBroadcastSession {
                 return
             }
             inputRequest = InputRequest(
-                id: requestId,
+                bridgeRequestID: requestId,
                 characterType: characterType,
-                allowedCharacters: body["allowedCharacters"] as? String,
                 maxLength: maxLength,
                 value: value,
-                isSecure: inputMode == "password",
-                isMultiline: multiline
+                isSecure: inputMode == "password"
             )
         case "inputCancelled":
             guard let requestId = body["requestId"] as? Int,
-                inputRequest?.id == requestId
+                inputRequest?.bridgeRequestID == requestId
             else { return }
             inputRequest = nil
         case "error":
