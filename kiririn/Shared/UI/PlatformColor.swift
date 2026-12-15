@@ -82,10 +82,40 @@ extension Color {
 
 extension View {
     func playerTheme() -> some View {
-        accentColor(.accentText)
+        let accent = Color.accentText
+        return accentColor(accent)
             .toggleStyle(PlayerToggleStyle(tint: .primaryFill))
+            #if os(iOS)
+                .background { PlayerWindowTint(color: accent).allowsHitTesting(false) }
+            #endif
     }
 }
+
+#if os(iOS)
+    // シートやアラートには親ビューのアクセント色が引き継がれないため、ウインドウにも同じ色を設定する。
+    private struct PlayerWindowTint: UIViewRepresentable {
+        let color: Color
+
+        func makeUIView(context: Context) -> TintView { TintView() }
+
+        func updateUIView(_ view: TintView, context: Context) {
+            view.color = UIColor(color)
+        }
+
+        final class TintView: UIView {
+            var color: UIColor? {
+                didSet {
+                    if color != oldValue { window?.tintColor = color }
+                }
+            }
+
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                window?.tintColor = color
+            }
+        }
+    }
+#endif
 
 private struct PlayerToggleStyle: ToggleStyle {
     let tint: Color
