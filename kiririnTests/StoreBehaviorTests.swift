@@ -382,6 +382,69 @@ struct StoreBehaviorTests {
 
     @MainActor
     @Test
+    func programSearchMatchesAcrossLettersAndBroadcastGlyphs() async throws {
+        let store = CacheStore(databaseQueue: try DatabaseQueue())
+        let service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        let now = Date()
+        let titles = ["🆞🆧", "４kＨ🆥Ｒ", "🆞ＨＤＲ", "4Ｋ🆧", "第4回 HD"]
+        let programs = titles.enumerated().map { index, title in
+            let start = now.addingTimeInterval(Double(index) * 60)
+            return Program(
+                id: "\(index)", serverId: service.serverId, eventId: nil,
+                serviceId: service.serviceId, networkId: service.networkId,
+                startAt: start, endAt: start.addingTimeInterval(60), duration: 60,
+                name: title, desc: nil, extended: nil, genres: [], updatedAt: nil)
+        }
+        await store.cachePrograms(programs, serverId: service.serverId)
+
+        for query in ["4k", "４Ｋ", "ＨＤＲ", "dr", "4Ｋhdr", "ｋＨＤ"] {
+            let results = await store.searchPrograms(query: query, services: [service])
+            #expect(results.map(\.id) == ["3", "2", "1", "0"], "query = \(query)")
+        }
+        let literal = await store.searchPrograms(query: "🆞", services: [service])
+        #expect(literal.map(\.id) == ["2", "0"])
+    }
+
+    @MainActor
+    @Test
+    func programSearchCombinesChannelAndProgramMatchesBeforeApplyingLimit() async throws {
+        let store = CacheStore(databaseQueue: try DatabaseQueue())
+        var east = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        east.name = "東都４ｋ🆧"
+        var west = makeService(networkId: 2, transportStreamId: nil, serviceId: 101)
+        west.name = "西都4"
+        let now = Date()
+        func program(_ id: String, _ service: TVService, _ offset: TimeInterval, _ title: String)
+            -> Program
+        {
+            let start = now.addingTimeInterval(offset)
+            return Program(
+                id: id, serverId: service.serverId, eventId: nil,
+                serviceId: service.serviceId, networkId: service.networkId,
+                startAt: start, endAt: start.addingTimeInterval(60), duration: 60,
+                name: title, desc: nil, extended: nil, genres: [], updatedAt: nil)
+        }
+        await store.cachePrograms(
+            [
+                program("channel", east, 0, "朝のニュース"),
+                program("title", west, 60, "映画🆞🆧"),
+                program("both", east, 120, "ドラマ4KHDR"),
+                program("neither", west, 120, "スポーツ"),
+            ], serverId: east.serverId)
+
+        for query in ["4khdr", "４ＫＨＤＲ"] {
+            let results = await store.searchPrograms(query: query, services: [east, west])
+            #expect(results.map(\.id) == ["both", "title", "channel"])
+            let limited = await store.searchPrograms(
+                query: query, services: [east, west], limit: 2)
+            #expect(limited.map(\.id) == ["both", "title"])
+        }
+        let literal = await store.searchPrograms(query: "🆞", services: [east, west])
+        #expect(literal.map(\.id) == ["title"])
+    }
+
+    @MainActor
+    @Test
     func programSearchLimitsResultsAfterFilteringVisibleServices() async throws {
         let store = CacheStore(databaseQueue: try DatabaseQueue())
         let visible = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)

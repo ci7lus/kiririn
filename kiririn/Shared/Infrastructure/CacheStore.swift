@@ -44,6 +44,10 @@ extension String {
         if character.isNumber { return [String(character), wide] }
         return [String(character), wide.uppercased(), wide.lowercased()]
     }
+
+    fileprivate nonisolated var programSearchGlyphPattern: String {
+        count == 1 ? "*\(self)*" : "*[\(self)]*"
+    }
 }
 
 @Observable
@@ -444,14 +448,19 @@ class CacheStore {
             return try await dbQueue.read { db in
                 var selection = ProgramQuery(services: services)
                 selection.arguments += ["limit": limit]
-                let matches = Self.programSearchCondition(
+                let matches = Self.programSearchConditions(
                     query: trimmed, in: db, arguments: &selection.arguments)
+                // チャンネル名の一致判定は番組と結合する前にチャンネルごとに1回だけ実行する。
                 let sql = """
-                    WITH \(selection.channels)
+                    WITH \(selection.channels),
+                    searchChannels AS MATERIALIZED (
+                        SELECT *, CASE WHEN \(matches.channel) THEN 1 ELSE 0 END AS nameMatches
+                        FROM channels
+                    )
                     SELECT p.*
-                    FROM channels s
+                    FROM searchChannels s
                     JOIN program p ON p.serviceId = s.serviceId AND p.networkId = s.networkId
-                    WHERE (\(matches)) AND \(ProgramQuery.isPreferred)
+                    WHERE (s.nameMatches OR \(matches.program)) AND \(ProgramQuery.isPreferred)
                     ORDER BY p.startAt DESC, s.name ASC, p.id ASC
                     LIMIT :limit
                     """
@@ -464,29 +473,38 @@ class CacheStore {
         }
     }
 
-    private nonisolated static func programSearchCondition(
+    private nonisolated static func programSearchConditions(
         query: String, in db: Database, arguments: inout StatementArguments
-    ) -> String {
+    ) -> (channel: String, program: String) {
         let folded = query.foldedForProgramSearch
         let includeOriginal = !folded.utf8.elementsEqual(query.utf8)
         var glyphs = folded.aribSearchGlyphCandidates
         let widthVariants = folded.programSearchWidthVariants
         let expandGlyphs = !glyphs.isEmpty
-        // 検索語の最初の英数字は、全角・半角の文字か、その文字を含む放送記号のどちらかで現れる。
-        if let first = widthVariants.first, expandGlyphs {
-            let matching = first.aribSearchGlyphCandidates
+        // 絞り込みに使う英数字は、通常の文字か、その文字を含む放送記号で現れる。
+        if let character = widthVariants.first, expandGlyphs {
+            let matching = character.aribSearchGlyphCandidates
             glyphs = glyphs.filter { matching.contains($0) }
         }
+        // 「4K」に対する「🆞」など、記号だけで一致する場合は文字列全体の変換を省く。
+        let lowercase = folded.lowercased()
+        let direct = glyphs.filter {
+            String($0).replacingARIBGlyphsForSearch().lowercased().contains(lowercase)
+        }
+        glyphs.removeAll { direct.contains($0) }
         let singleCharacter = folded.count == 1
-        let needsConversion = !singleCharacter && (expandGlyphs || !widthVariants.isEmpty)
         let variants = widthVariants.dropFirst(singleCharacter ? 1 : 0)
+        let needsConversion = !singleCharacter && (!glyphs.isEmpty || !variants.isEmpty)
 
         arguments += ["pattern": folded.programSearchPattern]
         if includeOriginal {
             arguments += ["raw": query.programSearchPattern]
         }
+        if !direct.isEmpty {
+            arguments += ["direct": direct.programSearchGlyphPattern]
+        }
         if !glyphs.isEmpty {
-            arguments += ["glyphs": glyphs.count == 1 ? "*\(glyphs)*" : "*[\(glyphs)]*"]
+            arguments += ["glyphs": glyphs.programSearchGlyphPattern]
         }
         for (index, variant) in variants.enumerated() {
             arguments += ["variant\(index)": "%\(variant)%"]
@@ -499,10 +517,13 @@ class CacheStore {
                     return value.foldedForProgramSearch
                 })
         }
-        return ["p.name", "p.desc", "p.extended", "s.name"].map { column -> String in
+        func matches(_ column: String) -> String {
             var condition = "\(column) LIKE :pattern ESCAPE '\\'"
             if includeOriginal {
                 condition += " OR \(column) LIKE :raw ESCAPE '\\'"
+            }
+            if !direct.isEmpty {
+                condition += " OR \(column) GLOB :direct"
             }
             var candidates = variants.enumerated().map { index, _ in
                 "\(column) LIKE :variant\(index)"
@@ -519,7 +540,11 @@ class CacheStore {
                     : " OR (\(check))"
             }
             return condition
-        }.joined(separator: " OR ")
+        }
+        return (
+            channel: matches("name"),
+            program: ["p.name", "p.desc", "p.extended"].map(matches).joined(separator: " OR ")
+        )
     }
 
     func cacheLogos(_ serviceLogos: [TVServiceLogo]) async {
