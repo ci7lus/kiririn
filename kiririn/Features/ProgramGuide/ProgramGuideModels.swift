@@ -43,7 +43,7 @@ nonisolated struct ProgramGuideLabel: Equatable, Sendable {
         }
         let start = Self.timeFormatter.string(from: program.startAt)
         let end =
-            program.duration > 0 && program.endAt > program.startAt
+            program.hasKnownEndTime
             ? Self.timeFormatter.string(from: program.endAt) : "(終了時刻未定)"
         timeRange = "\(start) - \(end)"
     }

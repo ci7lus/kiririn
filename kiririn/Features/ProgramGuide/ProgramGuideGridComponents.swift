@@ -67,16 +67,22 @@ struct ProgramChannelColumnView: View, Equatable {
                 .allowsHitTesting(false)
         }
         .onTapGesture(coordinateSpace: .local) { location in
-            let tappedY = location.y
-            if let index = renderedProgramIndices.first(where: { index in
-                let program = channel.programs[index]
-                let span = program.guideSpan(from: timelineStart, to: timelineEnd)
-                return tappedY >= yOffset(for: span.lowerBound)
-                    && tappedY < yOffset(for: span.upperBound)
-            }) {
-                onProgramTapped(channel.programs[index])
+            if let program = program(atY: location.y, in: renderedProgramIndices) {
+                onProgramTapped(program)
             }
         }
+    }
+
+    func program(atY y: CGFloat, in indices: [Int]) -> Program? {
+        // 終了時刻未定の枠に後続の番組が重なった場合は、前面に描いた番組を開く。
+        for index in indices.reversed() {
+            let program = channel.programs[index]
+            let span = program.guideSpan(from: timelineStart, to: timelineEnd)
+            if y >= yOffset(for: span.lowerBound) && y < yOffset(for: span.upperBound) {
+                return program
+            }
+        }
+        return nil
     }
 
     private func accessibilityPrograms(indices: [Int]) -> some View {
