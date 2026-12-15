@@ -333,23 +333,110 @@ struct StoreBehaviorTests {
         let plain = Program(
             id: "plain", serverId: service.serverId, eventId: nil, serviceId: 101, networkId: 1,
             startAt: now.addingTimeInterval(60), endAt: now.addingTimeInterval(120), duration: 60,
-            name: "文字と4K", desc: nil, extended: nil, genres: [], updatedAt: nil)
+            name: "文字と4K", desc: "ＮeＴ 🈟Ｎｅｗｓ 8ｋ", extended: nil, genres: [], updatedAt: nil)
         await store.cachePrograms([marked, plain], serverId: service.serverId)
 
-        for query in ["🈑", "🆞", " 無料放送4khdr ", "秘情報ほか", "鍵5.1", "放送4", "khdr", "DR", "ほか"] {
-            let results = await store.searchPrograms(query: query)
+        let serviceIDs = [service.id]
+        for query in [
+            "🈑", "🆞", " 無料放送4khdr ", "秘情報ほか", "鍵5.1", "放送4", "khdr", "DR", "ほか",
+            "ＨＤＲ", "無料放送４ｋＨＤＲ", "鍵５．１", "Ｈ", "dR",
+        ] {
+            let results = await store.searchPrograms(query: query, serviceIDs: serviceIDs)
             #expect(results.map(\.name) == [marked.name], "query = \(query)")
         }
-        for query in ["字", "4K", "放送局vod", "OD", "局vo"] {
-            let results = await store.searchPrograms(query: query)
+        for query in ["字", "4K", "４Ｋ", "放送局vod", "放送局ＶＯＤ", "OD", "局vo"] {
+            let results = await store.searchPrograms(query: query, serviceIDs: serviceIDs)
             #expect(results.map(\.id) == [plain.id, marked.id], "query = \(query)")
         }
-        let limited = await store.searchPrograms(query: "字", limit: 1)
+        for query in ["net", "ＮＥＴ", "新news", "新ＮＥＷＳ", "Ｎｅｔ", "8K", "８Ｋ", "８", "n", "Ｎ"] {
+            let results = await store.searchPrograms(query: query, serviceIDs: serviceIDs)
+            #expect(results.map(\.id) == [plain.id], "query = \(query)")
+        }
+        let limited = await store.searchPrograms(query: "字", serviceIDs: serviceIDs, limit: 1)
         #expect(limited.map(\.id) == [plain.id])
-        for query in ["%", "_", "\\", " "] {
-            let results = await store.searchPrograms(query: query)
+        for query in ["%", "_", "\\", " ", "％", "＿", "＼"] {
+            let results = await store.searchPrograms(query: query, serviceIDs: serviceIDs)
             #expect(results.isEmpty)
         }
+    }
+
+    @MainActor
+    @Test
+    func programSearchFoldsPunctuationAndKanaAfterExpandingGlyphs() async throws {
+        let store = CacheStore(databaseQueue: try DatabaseQueue())
+        let service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        await store.cacheServices([service], serverId: service.serverId)
+        let now = Date()
+        let program = Program(
+            id: "marked", serverId: service.serverId, eventId: nil, serviceId: 101, networkId: 1,
+            startAt: now, endAt: now.addingTimeInterval(60), duration: 60,
+            name: "🈑（🈞）🈑ﾆｭｰｽ", desc: "🈚🈛！🈑：放送", extended: ["詳細": "🈟ﾄﾞﾗﾏ"],
+            genres: [], updatedAt: nil)
+        await store.cachePrograms([program], serverId: service.serverId)
+
+        for query in ["字（再）", "字(再)", "無料！", "無料!", "字：放送", "字ﾆｭｰｽ", "字ニュース", "新ドラマ", "新ﾄﾞﾗﾏ"] {
+            let results = await store.searchPrograms(query: query, serviceIDs: [service.id])
+            #expect(results.map(\.id) == [program.id], "query = \(query)")
+        }
+    }
+
+    @MainActor
+    @Test
+    func programSearchLimitsResultsAfterFilteringVisibleServices() async throws {
+        let store = CacheStore(databaseQueue: try DatabaseQueue())
+        let visible = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        var hidden = visible
+        hidden.id = "other-server-101"
+        hidden.serverId = "server-2"
+        let other = makeService(networkId: 1, transportStreamId: nil, serviceId: 102)
+        await store.cacheServices([visible, other], serverId: visible.serverId)
+        await store.cacheServices([hidden], serverId: hidden.serverId)
+
+        let now = Date()
+        func program(_ service: TVService, offset: TimeInterval) -> Program {
+            let start = now.addingTimeInterval(offset)
+            return Program(
+                id: service.id, serverId: service.serverId, eventId: nil,
+                serviceId: service.serviceId, networkId: service.networkId,
+                startAt: start, endAt: start.addingTimeInterval(60), duration: 60,
+                name: "番組🈑", desc: nil, extended: nil, genres: [], updatedAt: nil)
+        }
+        await store.cachePrograms(
+            [program(visible, offset: 0), program(other, offset: 60)], serverId: visible.serverId)
+        await store.cachePrograms([program(hidden, offset: 120)], serverId: hidden.serverId)
+
+        let limited = await store.searchPrograms(query: "字", serviceIDs: [visible.id], limit: 1)
+        #expect(limited.map(\.id) == [visible.id])
+        let both = await store.searchPrograms(query: "字", serviceIDs: [visible.id, other.id])
+        #expect(both.map(\.id) == [other.id, visible.id])
+        let empty = await store.searchPrograms(query: "字", serviceIDs: [])
+        #expect(empty.isEmpty)
+    }
+
+    @MainActor
+    @Test
+    func programSearchUsesGuideOrderWhenUpdateTimesTie() async throws {
+        let store = CacheStore(databaseQueue: try DatabaseQueue())
+        let service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        await store.cacheServices([service], serverId: service.serverId)
+        let now = Date()
+        let first = Program(
+            id: "B", serverId: service.serverId, eventId: nil, serviceId: 101, networkId: 1,
+            startAt: now, endAt: now.addingTimeInterval(60), duration: 60,
+            name: "番組🈑", desc: nil, extended: nil, genres: [], updatedAt: nil)
+        var second = first
+        second.id = "A"
+        second.name = "番組４Ｋ"
+        await store.cachePrograms([first, second], serverId: service.serverId)
+
+        let guide = await store.loadCachedPrograms(until: first.endAt)
+        #expect(guide.map(\.id) == ["A"])
+        for query in ["番組", "4k", "４Ｋ"] {
+            let results = await store.searchPrograms(query: query, serviceIDs: [service.id])
+            #expect(results.map(\.id) == guide.map(\.id))
+        }
+        let hidden = await store.searchPrograms(query: "字", serviceIDs: [service.id])
+        #expect(hidden.isEmpty)
     }
 
     @MainActor
@@ -373,9 +460,9 @@ struct StoreBehaviorTests {
             try latest.insert(db)
         }
 
-        let old = await store.searchPrograms(query: "字")
+        let old = await store.searchPrograms(query: "字", serviceIDs: [service.id])
         #expect(old.isEmpty)
-        let current = await store.searchPrograms(query: "番組")
+        let current = await store.searchPrograms(query: "番組", serviceIDs: [service.id])
         #expect(current.map(\.id) == ["new"])
     }
 

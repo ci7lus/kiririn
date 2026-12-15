@@ -21,6 +21,31 @@ private enum CacheStoreError: Error {
     case persistentDatabaseInitializationFailed
 }
 
+extension String {
+    fileprivate nonisolated var foldedForProgramSearch: String {
+        // SQLiteのLIKEで「ド」と半角カナから変換された「ト＋濁点」を同じ文字として比較する。
+        folding(options: .widthInsensitive, locale: Locale(identifier: "ja_JP"))
+            .precomposedStringWithCanonicalMapping
+    }
+
+    fileprivate nonisolated var programSearchPattern: String {
+        let escaped =
+            replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        return "%\(escaped)%"
+    }
+
+    /// SQLiteのLIKEでは半角英字だけ大文字と小文字が区別されない。
+    fileprivate nonisolated var programSearchWidthVariants: [String] {
+        guard let character = first(where: { $0.isASCII && ($0.isLetter || $0.isNumber) }),
+            let wide = String(character).applyingTransform(.fullwidthToHalfwidth, reverse: true)
+        else { return [] }
+        if character.isNumber { return [String(character), wide] }
+        return [String(character), wide.uppercased(), wide.lowercased()]
+    }
+}
+
 @Observable
 class CacheStore {
     private let logger = Logging.Logger(label: "CacheStore")
@@ -382,36 +407,16 @@ class CacheStore {
         }
     }
 
-    func searchPrograms(query: String, limit: Int = 200) async -> [Program] {
+    func searchPrograms(query: String, serviceIDs: [String], limit: Int = 200) async -> [Program] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        let escaped =
-            trimmed
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_")
-        let pattern = "%\(escaped)%"
-        let glyphs = trimmed.aribSearchGlyphCandidates
+        guard !trimmed.isEmpty, !serviceIDs.isEmpty else { return [] }
 
         do {
             return try await dbQueue.read { db in
-                var arguments: StatementArguments = ["pattern": pattern, "limit": limit]
-                if !glyphs.isEmpty {
-                    // Swiftでの変換は、検索語に関係する放送記号がある項目だけに限る。
-                    arguments += ["glyphs": glyphs.count == 1 ? "*\(glyphs)*" : "*[\(glyphs)]*"]
-                    db.add(
-                        function: DatabaseFunction("arib_text", argumentCount: 1, pure: true) {
-                            String.fromDatabaseValue($0[0])?.replacingARIBGlyphsForSearch()
-                        })
-                }
-                let matches = ["p.name", "p.desc", "p.extended", "s.name"].map { column -> String in
-                    let raw = "\(column) LIKE :pattern ESCAPE '\\'"
-                    guard !glyphs.isEmpty else { return raw }
-                    return """
-                        \(raw) OR (\(column) GLOB :glyphs AND arib_text(\(column)) LIKE :pattern ESCAPE '\\')
-                        """
-                }.joined(separator: " OR ")
+                var arguments = StatementArguments(serviceIDs)
+                arguments += ["limit": limit]
+                let matches = Self.programSearchCondition(
+                    query: trimmed, in: db, arguments: &arguments)
                 // 同じ放送枠の最新版は既存のインデックスで確認し、全番組の並べ替えを避ける。
                 let sql = """
                     SELECT p.*
@@ -420,14 +425,15 @@ class CacheStore {
                         ON s.serverId = p.serverId
                        AND s.serviceId = p.serviceId
                        AND s.networkId = p.networkId
-                    WHERE (\(matches))
+                    WHERE s.id IN (\(databaseQuestionMarks(count: serviceIDs.count)))
+                      AND (\(matches))
                       AND p.rowid = (
                           SELECT latest.rowid FROM program latest
                           WHERE latest.serverId = p.serverId
                             AND latest.serviceId = p.serviceId
                             AND latest.networkId = p.networkId
                             AND latest.startAt = p.startAt
-                          ORDER BY latest.updatedAt DESC, latest.rowid ASC
+                          ORDER BY latest.updatedAt DESC, latest.id ASC
                           LIMIT 1
                       )
                     ORDER BY p.startAt DESC, s.name ASC
@@ -440,6 +446,64 @@ class CacheStore {
             reportDatabaseFailureIfNeeded(operation: "search programs", error: error)
             return []
         }
+    }
+
+    private nonisolated static func programSearchCondition(
+        query: String, in db: Database, arguments: inout StatementArguments
+    ) -> String {
+        let folded = query.foldedForProgramSearch
+        let includeOriginal = !folded.utf8.elementsEqual(query.utf8)
+        var glyphs = folded.aribSearchGlyphCandidates
+        let widthVariants = folded.programSearchWidthVariants
+        let expandGlyphs = !glyphs.isEmpty
+        // 検索語の最初の英数字は、全角・半角の文字か、その文字を含む放送記号のどちらかで現れる。
+        if let first = widthVariants.first, expandGlyphs {
+            let matching = first.aribSearchGlyphCandidates
+            glyphs = glyphs.filter { matching.contains($0) }
+        }
+        let singleCharacter = folded.count == 1
+        let needsConversion = !singleCharacter && (expandGlyphs || !widthVariants.isEmpty)
+        let variants = widthVariants.dropFirst(singleCharacter ? 1 : 0)
+
+        arguments += ["pattern": folded.programSearchPattern]
+        if includeOriginal {
+            arguments += ["raw": query.programSearchPattern]
+        }
+        if !glyphs.isEmpty {
+            arguments += ["glyphs": glyphs.count == 1 ? "*\(glyphs)*" : "*[\(glyphs)]*"]
+        }
+        for (index, variant) in variants.enumerated() {
+            arguments += ["variant\(index)": "%\(variant)%"]
+        }
+        if needsConversion {
+            db.add(
+                function: DatabaseFunction("program_text", argumentCount: 1, pure: true) {
+                    guard let raw = String.fromDatabaseValue($0[0]) else { return nil }
+                    let value = expandGlyphs ? raw.replacingARIBGlyphsForSearch() : raw
+                    return value.foldedForProgramSearch
+                })
+        }
+        return ["p.name", "p.desc", "p.extended", "s.name"].map { column -> String in
+            var condition = "\(column) LIKE :pattern ESCAPE '\\'"
+            if includeOriginal {
+                condition += " OR \(column) LIKE :raw ESCAPE '\\'"
+            }
+            var candidates = variants.enumerated().map { index, _ in
+                "\(column) LIKE :variant\(index)"
+            }
+            if !glyphs.isEmpty {
+                candidates.append("\(column) GLOB :glyphs")
+            }
+            if !candidates.isEmpty {
+                let check = candidates.joined(separator: " OR ")
+                // 1文字なら候補に含まれる時点で一致する。
+                condition +=
+                    needsConversion
+                    ? " OR ((\(check)) AND program_text(\(column)) LIKE :pattern ESCAPE '\\')"
+                    : " OR (\(check))"
+            }
+            return condition
+        }.joined(separator: " OR ")
     }
 
     func cacheLogos(_ serviceLogos: [TVServiceLogo]) async {

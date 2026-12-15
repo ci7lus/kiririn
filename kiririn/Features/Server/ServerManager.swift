@@ -1417,6 +1417,6 @@ class ServerManager {
     }
 
     func searchCachedPrograms(query: String, limit: Int = 200) async -> [Program] {
-        await cacheStore.searchPrograms(query: query, limit: limit)
+        await cacheStore.searchPrograms(query: query, serviceIDs: services.map(\.id), limit: limit)
     }
 }
