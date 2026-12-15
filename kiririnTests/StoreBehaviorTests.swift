@@ -411,6 +411,79 @@ struct StoreBehaviorTests {
 
     @MainActor
     @Test
+    func programSearchMigratesKanaVariantsInAllProgramFields() async throws {
+        let queue = try DatabaseQueue()
+        try CacheStore.migrator.migrate(
+            queue, upTo: "program-display-snapshot-current-index-20260801")
+        let service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        let now = Date()
+        let programs = (0..<4).map { index in
+            let start = now.addingTimeInterval(Double(index) * 60)
+            return Program(
+                id: "\(index)", serverId: service.serverId, eventId: nil,
+                serviceId: service.serviceId, networkId: service.networkId,
+                startAt: start, endAt: start.addingTimeInterval(60), duration: 60,
+                name: index == 1 ? "ﾆｭｰｽ" : "番組🈑", desc: index == 2 ? "ト\u{3099}ラマ" : nil,
+                extended: index == 3 ? ["詳細": "スホ\u{309A}ーツ"] : nil, genres: [], updatedAt: nil)
+        }
+        try await queue.write { db in
+            for program in programs { try program.insert(db) }
+        }
+
+        try CacheStore.migrator.migrate(queue)
+        let store = CacheStore(databaseQueue: queue)
+        let flags = try await queue.read { db in
+            try Int.fetchAll(db, sql: "SELECT needsKanaNormalization FROM program ORDER BY id")
+        }
+        #expect(flags == [0, 1, 1, 1])
+        for (query, id) in [("ニュース", "1"), ("ド", "2"), ("スポーツ", "3")] {
+            let results = await store.searchPrograms(query: query, services: [service])
+            #expect(results.map(\.id) == [id], "query = \(query)")
+        }
+    }
+
+    @MainActor
+    @Test
+    func programSearchRefreshesKanaFlagOnUpdateAndReplacement() async throws {
+        let queue = try DatabaseQueue()
+        let store = CacheStore(databaseQueue: queue)
+        let service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        let now = Date()
+        let program = Program(
+            id: "one", serverId: service.serverId, eventId: nil, serviceId: 101, networkId: 1,
+            startAt: now, endAt: now.addingTimeInterval(60), duration: 60,
+            name: "番組", desc: nil, extended: nil, genres: [], updatedAt: nil)
+        func flag() async throws -> Int? {
+            try await queue.read { db in
+                try Int.fetchOne(db, sql: "SELECT needsKanaNormalization FROM program")
+            }
+        }
+        await store.cachePrograms([program], serverId: service.serverId)
+        #expect(try await flag() == 0)
+        try await queue.write { db in
+            try db.execute(sql: "UPDATE program SET desc = 'ﾄﾞﾗﾏ'")
+        }
+        #expect(try await flag() == 1)
+        let results = await store.searchPrograms(query: "ドラマ", services: [service])
+        #expect(results.map(\.id) == [program.id])
+        try await queue.write { db in
+            try db.execute(sql: "UPDATE program SET desc = NULL")
+        }
+        #expect(try await flag() == 0)
+        try await queue.write { db in
+            var replacement = program
+            replacement.extended = ["詳細": "ﾆｭｰｽ"]
+            try replacement.insert(db, onConflict: .replace)
+        }
+        #expect(try await flag() == 1)
+        try await queue.write { db in
+            try program.insert(db, onConflict: .replace)
+        }
+        #expect(try await flag() == 0)
+    }
+
+    @MainActor
+    @Test
     func programSearchMatchesAcrossLettersAndBroadcastGlyphs() async throws {
         let store = CacheStore(databaseQueue: try DatabaseQueue())
         let service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)

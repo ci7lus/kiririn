@@ -473,6 +473,9 @@ class CacheStore {
         }
     }
 
+    // 半角カナ・半角記号と、分離した濁点・半濁点。保存時と検索時で同じ範囲を使う。
+    private nonisolated static let kanaVariantPattern = "*[\u{FF61}-\u{FF9F}\u{3099}\u{309A}]*"
+
     private nonisolated static func programSearchConditions(
         query: String, in db: Database, arguments: inout StatementArguments
     ) -> (channel: String, program: String) {
@@ -514,7 +517,7 @@ class CacheStore {
             arguments += ["glyphs": glyphs.programSearchGlyphPattern]
         }
         if checkKana {
-            arguments += ["kana": "*[\u{FF61}-\u{FF9F}\u{3099}\u{309A}]*"]
+            arguments += ["kana": kanaVariantPattern]
         }
         for (index, variant) in variants.enumerated() {
             arguments += ["variant\(index)": "%\(variant)%"]
@@ -527,7 +530,7 @@ class CacheStore {
                     return value.foldedForProgramSearch
                 })
         }
-        func matches(_ column: String) -> String {
+        func matches(_ column: String, isChannelName: Bool = false) -> String {
             var condition = "\(column) LIKE :pattern ESCAPE '\\'"
             if includeOriginal {
                 condition += " OR \(column) LIKE :raw ESCAPE '\\'"
@@ -542,7 +545,8 @@ class CacheStore {
                 candidates.append("\(column) GLOB :glyphs")
             }
             if checkKana {
-                candidates.append("\(column) GLOB :kana")
+                let kana = "\(column) GLOB :kana"
+                candidates.append(isChannelName ? kana : "(p.needsKanaNormalization AND \(kana))")
             }
             if !candidates.isEmpty {
                 let check = candidates.joined(separator: " OR ")
@@ -555,8 +559,9 @@ class CacheStore {
             return condition
         }
         return (
-            channel: matches("name"),
-            program: ["p.name", "p.desc", "p.extended"].map(matches).joined(separator: " OR ")
+            channel: matches("name", isChannelName: true),
+            program: ["p.name", "p.desc", "p.extended"].map { matches($0) }.joined(
+                separator: " OR ")
         )
     }
 
@@ -1137,7 +1142,7 @@ extension CacheStore {
         return try DatabaseQueue(path: databaseURL.path)
     }
 
-    fileprivate static var migrator: DatabaseMigrator {
+    static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
 
         migrator.registerMigration("init-20260508") { db in
@@ -1262,6 +1267,37 @@ extension CacheStore {
                     WHERE duration = 0
                     """)
             try db.drop(index: "index_program_on_serviceId_networkId_startAt")
+        }
+
+        migrator.registerMigration("program-kana-normalization-20261215") { db in
+            func containsKanaVariant(_ prefix: String) -> String {
+                ["name", "desc", "extended"].map {
+                    "\(prefix)\($0) GLOB '\(Self.kanaVariantPattern)'"
+                }.joined(separator: " OR ")
+            }
+            // キャッシュの差し替えではINSERT OR REPLACEが使われる。
+            // 通常の番組は初期値のままにして、変換が必要な行だけを書き換える。
+            try db.execute(
+                sql: """
+                    ALTER TABLE program ADD COLUMN needsKanaNormalization INTEGER NOT NULL DEFAULT 0;
+                    UPDATE program SET needsKanaNormalization = 1
+                    WHERE \(containsKanaVariant(""));
+
+                    CREATE TRIGGER program_kana_after_insert
+                    AFTER INSERT ON program
+                    WHEN \(containsKanaVariant("NEW."))
+                    BEGIN
+                        UPDATE program SET needsKanaNormalization = 1 WHERE rowid = NEW.rowid;
+                    END;
+
+                    CREATE TRIGGER program_kana_after_update
+                    AFTER UPDATE OF name, desc, extended ON program
+                    BEGIN
+                        UPDATE program SET needsKanaNormalization =
+                            CASE WHEN \(containsKanaVariant("NEW.")) THEN 1 ELSE 0 END
+                        WHERE rowid = NEW.rowid;
+                    END;
+                    """)
         }
 
         return migrator
