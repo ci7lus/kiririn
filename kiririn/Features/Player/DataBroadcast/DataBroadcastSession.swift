@@ -64,6 +64,13 @@ final class DataBroadcastSession {
             ? bmlKeyGroups : ["basic", "data-button", "numeric-tuning"]
     }
     private(set) var inputRequest: InputRequest?
+    var isTextInputEnabled = true {
+        didSet {
+            if !isTextInputEnabled, let request = inputRequest {
+                cancelInput(requestId: request.id)
+            }
+        }
+    }
     private var presentationControl = DataBroadcastPresentationControl()
     private var dataButtonRequestID: UUID?
     private var audioOutput: (volume: Float, isMuted: Bool) = (100, false)
@@ -1634,7 +1641,7 @@ final class DataBroadcastSession {
                 logger.warning("invalid BML input request")
                 return
             }
-            guard !presentationControl.isHiddenByUser else {
+            guard isTextInputEnabled, !presentationControl.isHiddenByUser else {
                 post(#"{"type":"inputCancel","requestId":\#(requestId)}"#)
                 return
             }

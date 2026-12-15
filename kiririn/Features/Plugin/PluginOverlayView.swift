@@ -99,7 +99,7 @@ struct PluginOverlayView: View {
                     String($0.isScrubbing),
                     String($0.scrubPosition ?? -1),
                     String($0.currentPlayable?.isSeekable ?? false),
-                    String($0.bmlContentVisible),
+                    String($0.showsBMLContentInPlayer),
                     String(describing: stageRect),
                     String(describing: videoRect),
                 ].joined(separator: ":")

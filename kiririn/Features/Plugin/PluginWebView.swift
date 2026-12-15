@@ -325,7 +325,7 @@ struct PluginWebView: PluginWebViewRepresentable {
         television: [String: Double], video: [String: Double]
     ) {
         let fullRect = ["x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0]
-        guard state.bmlContentVisible,
+        guard state.showsBMLContentInPlayer,
             let session = state.dataBroadcastSession
         else { return (fullRect, fullRect) }
 

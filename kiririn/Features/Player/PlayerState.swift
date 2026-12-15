@@ -263,7 +263,11 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     var cacheStore: CacheStore?
     var currentPlayable: Playable?
     var nextProgram: Program?
-    var mode: PlayerMode = .expanded
+    var mode: PlayerMode = .expanded {
+        didSet {
+            dataBroadcastSession?.isTextInputEnabled = allowsDataBroadcastPresentation
+        }
+    }
     var player: VLCMediaPlayer?
     private(set) var kirinoEngine: PlaybackSession? {
         didSet {
@@ -681,9 +685,19 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private var playbackTransitionID: UUID?
     var showingPluginOverlay = true
     var plugins: [PluginDefinition] = []
-    var dataBroadcastSession: DataBroadcastSession?
+    var dataBroadcastSession: DataBroadcastSession? {
+        didSet {
+            dataBroadcastSession?.isTextInputEnabled = allowsDataBroadcastPresentation
+        }
+    }
     var bmlAvailable: Bool {
         dataBroadcastSession?.canPressDataButton ?? false
+    }
+    var allowsDataBroadcastPresentation: Bool {
+        mode != .mini
+    }
+    var showsBMLContentInPlayer: Bool {
+        allowsDataBroadcastPresentation && bmlContentVisible
     }
     var bmlContentVisible: Bool {
         guard let session = dataBroadcastSession else { return false }
@@ -3691,7 +3705,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
 
         pendingDataBroadcastCapture =
             CaptureService.shared.shouldCompositeDataBroadcast
-            && bmlContentVisible
+            && showsBMLContentInPlayer
         pendingOverlayManifestIDs =
             CaptureService.shared.shouldCompositePluginOverlay && !visibleOverlayPlugins.isEmpty
             ? visibleOverlayPlugins.map(\.manifestID)
@@ -3775,7 +3789,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         let capturedAt = Date()
         let recordingPosition = kirinoInputIsFinite ? kirinoPosition : nil
         let compositeDataBroadcast =
-            CaptureService.shared.shouldCompositeDataBroadcast && bmlContentVisible
+            CaptureService.shared.shouldCompositeDataBroadcast && showsBMLContentInPlayer
         let overlayManifestIDs =
             CaptureService.shared.shouldCompositePluginOverlay
             ? visibleOverlayPlugins.map(\.manifestID) : []

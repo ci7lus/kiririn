@@ -343,11 +343,12 @@ struct PlayerOverlayView_iOS: View {
     @ViewBuilder
     private func playerLayers(in surfaceFrame: CGRect) -> some View {
         let session = playerState.dataBroadcastSession
+        let showsBMLContent = playerState.showsBMLContentInPlayer
         let stageFrame = session?.stageFrame(in: surfaceFrame) ?? surfaceFrame
         let videoFrame =
-            playerState.bmlContentVisible
+            showsBMLContent
             ? session?.videoFrame(in: stageFrame) ?? stageFrame : surfaceFrame
-        if playerState.bmlContentVisible,
+        if showsBMLContent,
             let rgb = session?.backgroundColorRGB
         {
             Color(
@@ -388,7 +389,7 @@ struct PlayerOverlayView_iOS: View {
             .position(x: videoFrame.midX, y: videoFrame.midY)
         }
 
-        if playerState.bmlContentVisible,
+        if showsBMLContent,
             session?.hidesVideo == true
         {
             let rgb = session?.backgroundColorRGB ?? 0
@@ -409,7 +410,7 @@ struct PlayerOverlayView_iOS: View {
                 .frame(width: stageFrame.width, height: stageFrame.height)
                 .clipped()
                 .position(x: stageFrame.midX, y: stageFrame.midY)
-                .opacity(playerState.bmlContentVisible ? 1 : 0)
+                .opacity(showsBMLContent ? 1 : 0)
                 .ignoresSafeArea(edges: verticalSizeClass == .compact ? .bottom : [])
         }
 
@@ -431,7 +432,8 @@ struct PlayerOverlayView_iOS: View {
             }
         }
 
-        if appModel.showsDataBroadcastReceivingIndicator, let session,
+        if playerState.allowsDataBroadcastPresentation,
+            appModel.showsDataBroadcastReceivingIndicator, let session,
             let indicator = session.receivingIndicator
         {
             BMLReceivingOverlay(
