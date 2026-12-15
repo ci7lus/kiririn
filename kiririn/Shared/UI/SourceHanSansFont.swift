@@ -166,7 +166,7 @@ final class SourceHanSansFont {
     }
 }
 
-nonisolated struct BroadcastString: Sendable {
+nonisolated struct BroadcastString: Equatable, Sendable {
     // 同梱のSource Han Sansに字形がない「⚿」だけは通常のフォールバックに任せる。
     private static let symbols = String.aribBroadcastGlyphs.subtracting(
         CharacterSet(charactersIn: "⚿"))
@@ -200,6 +200,35 @@ nonisolated struct BroadcastString: Sendable {
         return last == "\u{FE0F}" || last == "\u{FE0E}"
     }
 }
+
+#if os(iOS)
+    // バックグラウンド描画でフォントキャッシュにアクセスしないよう、先に2種類のフォントを決める。
+    nonisolated struct BroadcastUIFont: Sendable {
+        let base: UIFont
+        let symbol: UIFont?
+
+        @MainActor init(size: CGFloat, weight: Font.Weight) {
+            let system = SourceHanSansFont.systemFont(size: size, weight: weight)
+            let sourceHan = SourceHanSansFont.shared
+            base = (sourceHan?.cascadingFont(from: system) ?? system) as UIFont
+            symbol = sourceHan.map { $0.font(matching: system) as UIFont }
+        }
+
+        func styled(_ content: BroadcastString, color: UIColor) -> NSAttributedString {
+            let result = NSMutableAttributedString(
+                string: content.value, attributes: [.font: base, .foregroundColor: color])
+            guard let symbol else { return result }
+            for range in content.symbolRanges.reversed() {
+                let span = NSRange(range, in: content.value)
+                result.addAttribute(.font, value: symbol, range: span)
+                if content.hasVariationSelector(in: range) {
+                    result.deleteCharacters(in: NSRange(location: NSMaxRange(span) - 1, length: 1))
+                }
+            }
+            return result
+        }
+    }
+#endif
 
 struct BroadcastFont {
     let base: Font

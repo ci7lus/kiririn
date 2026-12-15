@@ -2,6 +2,9 @@ import SwiftUI
 
 struct ProgramChannelColumnView: View, Equatable {
     @Environment(\.colorScheme) private var colorScheme
+    #if os(iOS)
+        @Environment(\.displayScale) private var displayScale
+    #endif
     @ScaledMetric(relativeTo: .subheadline) private var titleSize = SourceHanSansFont.baseSize(
         style: .subheadline)
     @ScaledMetric(relativeTo: .caption2) private var descriptionSize = SourceHanSansFont.baseSize(
@@ -98,60 +101,91 @@ struct ProgramChannelColumnView: View, Equatable {
     private func columnContent(programIndices: [Int]) -> some View {
         let top = max(0, yOffset(for: visibleRange.start))
         let bottom = min(totalHeight, yOffset(for: visibleRange.end))
-        let titleFont = BroadcastFont(size: titleSize, weight: .semibold)
-        let descriptionFont = BroadcastFont(size: descriptionSize, weight: .regular)
-        return Canvas(rendersAsynchronously: true) { context, _ in
-            for index in programIndices {
-                let program = channel.programs[index]
-                let span = program.guideSpan(from: timelineStart, to: timelineEnd)
-                let start = yOffset(for: span.lowerBound)
-                let rect = CGRect(
-                    x: 4, y: start - top, width: width - 8,
-                    height: yOffset(for: span.upperBound) - start)
-                guard rect.height > 0 else { continue }
-                let label = channel.labels[index]
-                let colors = ProgramGuideCellColors(
-                    base: program.genres.first?.genreColor ?? .gray, colorScheme: colorScheme)
-                context.fill(Path(rect), with: .color(colors.background))
-                let outline = RoundedRectangle(cornerRadius: 6, style: .continuous).path(in: rect)
-                context.stroke(outline, with: .color(colors.border), lineWidth: 1)
-                if rect.height < titleSize + 16 {
-                    // 5分番組などの短い枠では、上下の余白を省いて番組名を1行に収める。
-                    let font = rect.height < titleSize ? descriptionFont : titleFont
-                    context.environment.lineLimit = 1
-                    context.draw(font.text(label.title), in: rect.insetBy(dx: 8, dy: 0))
-                    continue
-                }
-                var bounds = rect.insetBy(dx: 8, dy: 8)
-                draw(titleFont.text(label.title), lines: 2, in: &bounds, context: &context)
-                if rect.height >= minimumHeightForTimeRange, bounds.size.height > 0 {
-                    draw(
-                        Text(label.timeRange).font(.caption2.monospacedDigit()), lines: 1,
-                        in: &bounds, context: &context)
-                }
-                if rect.height >= minimumHeightForDescription, bounds.size.height > 0,
-                    let description = label.description
-                {
-                    context.environment.lineLimit = 3
-                    context.draw(descriptionFont.text(description), in: bounds)
+        let cells = programIndices.compactMap { index -> ProgramGuideCell? in
+            let program = channel.programs[index]
+            let span = program.guideSpan(from: timelineStart, to: timelineEnd)
+            let start = yOffset(for: span.lowerBound)
+            let rect = CGRect(
+                x: 4, y: start - top, width: width - 8,
+                height: yOffset(for: span.upperBound) - start)
+            guard rect.height > 0 else { return nil }
+            let label = channel.labels[index]
+            let colors = ProgramGuideCellColors(
+                base: program.genres.first?.genreColor ?? .gray, colorScheme: colorScheme)
+            return ProgramGuideCell(
+                rect: rect, label: label, background: colors.background, border: colors.border)
+        }
+        let height = max(0, bottom - top)
+        #if os(iOS)
+            let input = ProgramGuideColumnImage.Input(
+                cells: cells, size: CGSize(width: width, height: height),
+                top: top,
+                minuteHeight: minuteHeight, scale: displayScale, colorScheme: colorScheme,
+                titleSize: titleSize, descriptionSize: descriptionSize,
+                minimumHeightForTimeRange: minimumHeightForTimeRange,
+                minimumHeightForDescription: minimumHeightForDescription
+            )
+            return ProgramGuideColumnImage(input: input)
+                .id(timelineStart)
+                .frame(width: width, height: totalHeight, alignment: .topLeading)
+        #else
+            let titleFont = BroadcastFont(size: titleSize, weight: .semibold)
+            let descriptionFont = BroadcastFont(size: descriptionSize, weight: .regular)
+            return Canvas(rendersAsynchronously: true) { context, _ in
+                for cell in cells {
+                    let rect = cell.rect
+                    let label = cell.label
+                    context.fill(Path(rect), with: .color(cell.background))
+                    let outline = RoundedRectangle(cornerRadius: 6, style: .continuous).path(
+                        in: rect)
+                    context.stroke(outline, with: .color(cell.border), lineWidth: 1)
+                    if rect.height < titleSize + 16 {
+                        // 5分番組などの短い枠では、上下の余白を省いて番組名を1行に収める。
+                        let font = rect.height < titleSize ? descriptionFont : titleFont
+                        context.environment.lineLimit = 1
+                        context.draw(font.text(label.title), in: rect.insetBy(dx: 8, dy: 0))
+                        continue
+                    }
+                    var bounds = rect.insetBy(dx: 8, dy: 8)
+                    draw(titleFont.text(label.title), lines: 2, in: &bounds, context: &context)
+                    if rect.height >= minimumHeightForTimeRange, bounds.size.height > 0 {
+                        draw(
+                            Text(label.timeRange).font(.caption2.monospacedDigit()), lines: 1,
+                            in: &bounds, context: &context)
+                    }
+                    if rect.height >= minimumHeightForDescription, bounds.size.height > 0,
+                        let description = label.description
+                    {
+                        context.environment.lineLimit = 3
+                        context.draw(descriptionFont.text(description), in: bounds)
+                    }
                 }
             }
-        }
-        .frame(width: width, height: max(0, bottom - top))
-        .offset(y: top)
-        .frame(width: width, height: totalHeight, alignment: .topLeading)
+            .frame(width: width, height: height)
+            .offset(y: top)
+            .frame(width: width, height: totalHeight, alignment: .topLeading)
+        #endif
     }
 
-    private func draw(
-        _ text: Text, lines: Int, in bounds: inout CGRect, context: inout GraphicsContext
-    ) {
-        context.environment.lineLimit = lines
-        let label = context.resolve(text)
-        context.draw(label, in: bounds)
-        let height = label.measure(in: bounds.size).height + 4
-        bounds.origin.y += height
-        bounds.size.height -= height
-    }
+    #if !os(iOS)
+        private func draw(
+            _ text: Text, lines: Int, in bounds: inout CGRect, context: inout GraphicsContext
+        ) {
+            context.environment.lineLimit = lines
+            let label = context.resolve(text)
+            context.draw(label, in: bounds)
+            let height = label.measure(in: bounds.size).height + 4
+            bounds.origin.y += height
+            bounds.size.height -= height
+        }
+    #endif
+}
+
+nonisolated struct ProgramGuideCell: Equatable, Sendable {
+    let rect: CGRect
+    let label: ProgramGuideLabel
+    let background: Color
+    let border: Color
 }
 
 private struct ProgramGuideCellColors {

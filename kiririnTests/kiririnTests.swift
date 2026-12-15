@@ -12,6 +12,10 @@ import Testing
 
 @testable import kiririn
 
+#if os(iOS)
+    import UIKit
+#endif
+
 struct KiririnTests {
 
     @Test func audioTrackLabelShowsDualMonoRoles() {
@@ -101,6 +105,20 @@ struct KiririnTests {
         let styled = font.styled(content, original: linked)
         #expect(String(styled.characters) == "🈑天気☀️㊙🈚リンク")
         #expect(content.withoutSymbolVariationSelectors == String(styled.characters))
+        #if os(iOS)
+            let native = BroadcastUIFont(size: 15, weight: .regular)
+            let label = native.styled(content, color: .label)
+            #expect(label.string == String(styled.characters))
+            for mark in ["🈑", "㊙", "🈚"] {
+                let location = (label.string as NSString).range(of: mark).location
+                let font = try #require(
+                    label.attribute(.font, at: location, effectiveRange: nil) as? UIFont)
+                #expect(font.fontName.hasPrefix("SourceHanSans"))
+            }
+            let location = (label.string as NSString).range(of: "☀️").location
+            #expect(
+                label.attribute(.font, at: location, effectiveRange: nil) as? UIFont == native.base)
+        #endif
         let range = try #require(styled.range(of: "リンク"))
         #expect(styled[range].link == url)
         let marks = try #require(styled.range(of: "㊙🈚"))
@@ -317,6 +335,38 @@ struct KiririnTests {
 
         #expect(applied.extended == OrderedDictionary<String, String>())
     }
+
+    #if os(iOS)
+        @Test @MainActor func programGuideDrawsTitleInShortSlot() async throws {
+            func render(_ title: String, minutes: Int) async throws -> Data {
+                let start = Date(timeIntervalSince1970: 0)
+                let duration = TimeInterval(minutes * 60)
+                let height = CGFloat(minutes) * 2.5
+                let program = Program(
+                    id: "short", serverId: "server", eventId: 1, serviceId: 10, networkId: 20,
+                    startAt: start, endAt: start.addingTimeInterval(duration), duration: duration,
+                    name: title, desc: nil, extended: nil, genres: [], updatedAt: nil
+                )
+                let cell = ProgramGuideCell(
+                    rect: CGRect(x: 4, y: 0, width: 212, height: height),
+                    label: ProgramGuideLabel(program: program), background: .white, border: .white)
+                let input = ProgramGuideColumnImage.Input(
+                    cells: [cell], size: CGSize(width: 220, height: height), top: 0,
+                    minuteHeight: 2.5, scale: 2, colorScheme: .light, titleSize: 15,
+                    descriptionSize: 11, minimumHeightForTimeRange: 68,
+                    minimumHeightForDescription: 88)
+                let image = await ProgramGuideColumnRenderer(input: input).render()
+                return try #require(image?.pngData())
+            }
+
+            // 短い番組と上下の余白が付く境界で、タイトルが描画されることを確認する。
+            for minutes in [5, 13, 14, 15] {
+                let news = try await render("ニュース🈑", minutes: minutes)
+                let weather = try await render("天気予報", minutes: minutes)
+                #expect(news != weather, "\(minutes)分枠")
+            }
+        }
+    #endif
 
     @Test @MainActor func programChannelColumnEqualityDetectsProgramChanges() {
         func makeProgram(id: String) -> Program {

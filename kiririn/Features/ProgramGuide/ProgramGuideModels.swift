@@ -28,7 +28,7 @@ struct GuideChannel: Identifiable, Equatable {
 }
 
 // 番組表の読み込み時に放送記号の位置と表示用のテキストをまとめて準備する。
-nonisolated struct ProgramGuideLabel: Sendable {
+nonisolated struct ProgramGuideLabel: Equatable, Sendable {
     let title: BroadcastString
     let description: BroadcastString?
     let timeRange: String
