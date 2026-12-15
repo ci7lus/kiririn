@@ -3009,7 +3009,6 @@ struct PlayerInfoSheet: View {
                 {
                     Text(sub)
                         .broadcastFont(.subheadline)
-                        .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
             }

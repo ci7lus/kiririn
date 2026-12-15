@@ -23,7 +23,6 @@ struct ProgramInfoContentView: View {
             if let serviceName = rawServiceName {
                 Text(serviceName)
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
 
             if !program.hasKnownEndTime {
@@ -31,13 +30,11 @@ struct ProgramInfoContentView: View {
                     "\(program.startAt.formatted(.displayDateTimeFull)) - (終了時刻未定)"
                 )
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
             } else {
                 Text(
                     "\(program.startAt.formatted(.displayDateTimeFull)) - \(program.endAt.formatted(.displayTime))"
                 )
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
             }
 
             if !program.genres.isEmpty {
@@ -48,7 +45,6 @@ struct ProgramInfoContentView: View {
                             .font(.caption2)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(.primary)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
                             .background(
@@ -71,7 +67,6 @@ struct ProgramInfoContentView: View {
             {
                 Text(rawDescription)
                     .broadcastFont(.subheadline)
-                    .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
 
@@ -84,11 +79,10 @@ struct ProgramInfoContentView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(entry.key)
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                             Text(linkedAttributedString(for: entry.value))
                                 .broadcastFont(.subheadline)
-                                .foregroundStyle(.secondary)
+                                .tint(.primary)
                                 .textSelection(.enabled)
                         }
                     }
@@ -96,6 +90,7 @@ struct ProgramInfoContentView: View {
                 .padding(.top, 2)
             }
         }
+        .foregroundStyle(.primary)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -140,7 +135,11 @@ struct ProgramInfoContentView: View {
             }
         }
 
-        return AttributedString(mutable)
+        var result = AttributedString(mutable)
+        for (link, range) in result.runs[\.link] where link != nil {
+            result[range].underlineStyle = .single
+        }
+        return result
     }
 
     private static func normalizedExtendedEntries(
