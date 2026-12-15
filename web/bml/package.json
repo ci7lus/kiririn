@@ -3,11 +3,18 @@
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=11.10.0"
+    }
+  },
   "scripts": {
-    "build": "webpack --mode=production",
-    "watch": "webpack --mode=development -w",
-    "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.cjs",
+    "build:sdk": "bash scripts/build-libaribhtml5.sh",
+    "build": "npm run build:sdk && webpack --mode=production",
+    "watch": "npm run build:sdk && webpack --mode=development -w",
+    "typecheck": "npm run build:sdk && tsc --noEmit",
+    "test": "npm run build:sdk && node --test tests/*.test.cjs",
     "test:html5-program-info": "npm run build && node scripts/test-html5-program-info.cjs",
     "test:html5-resource-store": "node scripts/test-html5-resource-store.cjs",
     "test:webkit": "npm run build && node scripts/test-webkit.cjs"
@@ -18,13 +25,14 @@
     "crc-32": "^1.2.2",
     "css": "https://github.com/otya128/reworkcss-css/releases/download/v3.0.2/css-3.0.2.tgz",
     "fast-xml-parser": "^4.0.11",
-    "libaribhtml5": "git+https://github.com/neneka/libaribhtml5.js.git#b04a4fb292d828683edde1baf98586208052770b"
+    "libaribhtml5": "https://codeload.github.com/neneka/libaribhtml5.js/tar.gz/b04a4fb292d828683edde1baf98586208052770b"
   },
   "devDependencies": {
     "@types/css": "^0.0.38",
     "@types/node": "^24.3.0",
     "ts-loader": "^9.4.1",
     "typescript": "^6.0.3",
+    "vite": "^7.3.8",
     "webpack": "^5.74.0",
     "webpack-cli": "^4.10.0"
   }

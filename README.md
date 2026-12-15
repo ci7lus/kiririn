@@ -65,9 +65,13 @@ iOS 18.4 以上での実行に対応しているはずです。動作確認は 2
 
 ## 開発
 
+Xcodeと[mise](https://mise.jdx.dev/installing-mise.html) 2026.12.5以上が必要です。
+
 ```bash
 git clone https://github.com/ci7lus/kiririn.git
 cd kiririn
+mise trust
+mise install --locked
 ./setup.sh
 open kiririn.xcodeproj
 ```

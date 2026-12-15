@@ -60,12 +60,19 @@ jobs:
                   path: ${{ runner.temp }}/SourcePackages
                   key: spm-${{ hashFiles('kiririn.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
-            - name: Setup Node.js
-              uses: actions/setup-node@v6
+            - &setup-node
+              name: Set up Node.js with mise
+              uses: &mise-action jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
               with:
-                  node-version: 22
-                  cache: npm
-                  cache-dependency-path: ./web/bml/
+                  version: &mise-version "2026.12.5"
+                  install_args: --locked node
+
+            - &cache-npm
+              name: Cache npm packages
+              uses: actions/cache@v6
+              with:
+                  path: ~/.npm/_cacache
+                  key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('web/bml/package-lock.json') }}
 
             - name: Cache VLCKit
               id: vlckit-cache
@@ -164,7 +171,6 @@ jobs:
         env:
             SENTRY_ORG: ci7lus
             SENTRY_PROJECT: kiririn
-            SENTRY_CLI_VERSION: 3.6.2
         steps:
             - name: Checkout
               uses: actions/checkout@v7
@@ -237,6 +243,13 @@ jobs:
                   } >> "$GITHUB_OUTPUT"
                   echo "Resolved Sentry release $release (iOS dist $build_number)"
 
+            - name: Set up Sentry CLI with mise
+              uses: *mise-action
+              with:
+                  version: *mise-version
+                  install_args: --locked sentry-cli
+                  cache: false
+
             - name: Create and finalize Sentry release
               uses: getsentry/action-release@v3
               env:
@@ -250,21 +263,11 @@ jobs:
                   set_commits: auto
                   ignore_missing: true
 
-            - name: Install Sentry CLI
-              env:
-                  INSTALL_PATH: ${{ runner.temp }}/sentry-cli/sentry-cli
-              run: |
-                  mkdir -p "$(dirname "$INSTALL_PATH")"
-                  curl https://sentry.io/get-cli/ -fsSL \
-                    | INSTALL_PATH="$INSTALL_PATH" SENTRY_CLI_VERSION="$SENTRY_CLI_VERSION" sh
-                  dirname "$INSTALL_PATH" >> "$GITHUB_PATH"
-
             - name: Upload iOS dSYMs
               env:
                   SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
                   SENTRY_ORG: ${{ env.SENTRY_ORG }}
                   SENTRY_PROJECT: ${{ env.SENTRY_PROJECT }}
-                  SENTRY_CLI_BIN: ${{ runner.temp }}/sentry-cli/sentry-cli
               run: ./misc/upload-dsym-sentry.sh "$RUNNER_TEMP/sentry-archives/ios/kiririn-ios.xcarchive"
 
             - name: Upload macOS dSYMs
@@ -272,7 +275,6 @@ jobs:
                   SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
                   SENTRY_ORG: ${{ env.SENTRY_ORG }}
                   SENTRY_PROJECT: ${{ env.SENTRY_PROJECT }}
-                  SENTRY_CLI_BIN: ${{ runner.temp }}/sentry-cli/sentry-cli
               run: ./misc/upload-dsym-sentry.sh "$RUNNER_TEMP/sentry-archives/macos/kiririn-macos.xcarchive"
 
     package-test:
@@ -314,6 +316,9 @@ jobs:
         steps:
             - name: Checkout
               uses: actions/checkout@v7
+
+            - *setup-node
+            - *cache-npm
 
             - name: Cache SPM packages
               uses: actions/cache@v6
