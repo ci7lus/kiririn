@@ -37,10 +37,10 @@ private struct PluginCloseButton: ToolbarContent {
         ToolbarItem(placement: .confirmationAction) {
             if #available(iOS 26, macOS 26, *) {
                 Button(role: .close, action: action)
-                    .tint(.primaryFill)
+                    .tint(.confirmationTint)
             } else {
                 Button("閉じる", action: action)
-                    .tint(.primaryFill)
+                    .tint(.confirmationTint)
             }
         }
     }
@@ -76,7 +76,7 @@ struct PluginRowView: View {
                         set: { onToggle($0) }
                     )
                 )
-                .tint(.primaryFill)
+                .tint(.controlFill)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -515,6 +515,7 @@ private struct PluginDetailView: View {
     private func enabledSection(for plugin: PluginDefinition) -> some View {
         Section {
             Toggle("有効", isOn: enabledBinding(for: plugin))
+                .tint(.controlFill)
 
             if plugin.isBlocked {
                 Label(

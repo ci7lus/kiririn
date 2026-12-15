@@ -284,7 +284,7 @@ struct ServerRowView: View {
                         set: { onToggle($0) }
                     )
                 )
-                .tint(.primaryFill)
+                .tint(.controlFill)
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)

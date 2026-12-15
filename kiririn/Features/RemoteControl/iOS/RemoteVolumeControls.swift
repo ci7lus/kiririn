@@ -33,7 +33,7 @@
                     in: 0...200,
                     onEditingChanged: volumeEditingChanged
                 )
-                .tint(.primaryFill)
+                .tint(.controlFill)
                 .accessibilityLabel("音量")
                 .accessibilityValue("\(Int(volume.rounded()))パーセント")
                 .sensoryFeedback(.selection, trigger: isSnappedToNormalVolume) { _, isSnapped in

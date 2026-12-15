@@ -17,8 +17,23 @@ extension Color {
         Color(AppModel.shared.playbackEngine == .kirino ? "KirinoAccentText" : "PinkAccentText")
     }
 
+    /// 白文字を載せるボタンや選択中の日付の背景に使う。
     @MainActor static var primaryFill: Color {
         Color(AppModel.shared.playbackEngine == .kirino ? "KirinoPrimaryFill" : "AccentColor")
+    }
+
+    /// スイッチ、スライダー、白い記号の背景に使う。
+    @MainActor static var controlFill: Color {
+        Color(AppModel.shared.playbackEngine == .kirino ? "KirinoControlFill" : "AccentColor")
+    }
+
+    @MainActor static var confirmationTint: Color {
+        #if os(iOS)
+            if #available(iOS 26, *) { return .controlFill }
+            return .accentText
+        #else
+            return .primaryFill
+        #endif
     }
 
     static let favorite = Color.yellow.mix(with: .primary, by: 0.4, in: .device)
@@ -84,7 +99,7 @@ extension View {
     func playerTheme() -> some View {
         let accent = Color.accentText
         return accentColor(accent)
-            .toggleStyle(PlayerToggleStyle(tint: .primaryFill))
+            .toggleStyle(PlayerToggleStyle(tint: .controlFill))
             #if os(iOS)
                 .background { PlayerWindowTint(color: accent).allowsHitTesting(false) }
             #endif
