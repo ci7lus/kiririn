@@ -494,7 +494,14 @@ class CacheStore {
         glyphs.removeAll { direct.contains($0) }
         let singleCharacter = folded.count == 1
         let variants = widthVariants.dropFirst(singleCharacter ? 1 : 0)
-        let needsConversion = !singleCharacter && (!glyphs.isEmpty || !variants.isEmpty)
+        // 英数字で候補を絞れない場合は、半角カナや分離した濁点・半濁点も変換する。
+        let checkKana =
+            widthVariants.isEmpty
+            && folded.unicodeScalars.contains {
+                (0x3040...0x30FF).contains($0.value)
+            }
+        let needsConversion =
+            checkKana || (!singleCharacter && (!glyphs.isEmpty || !variants.isEmpty))
 
         arguments += ["pattern": folded.programSearchPattern]
         if includeOriginal {
@@ -505,6 +512,9 @@ class CacheStore {
         }
         if !glyphs.isEmpty {
             arguments += ["glyphs": glyphs.programSearchGlyphPattern]
+        }
+        if checkKana {
+            arguments += ["kana": "*[\u{FF61}-\u{FF9F}\u{3099}\u{309A}]*"]
         }
         for (index, variant) in variants.enumerated() {
             arguments += ["variant\(index)": "%\(variant)%"]
@@ -531,9 +541,12 @@ class CacheStore {
             if !glyphs.isEmpty {
                 candidates.append("\(column) GLOB :glyphs")
             }
+            if checkKana {
+                candidates.append("\(column) GLOB :kana")
+            }
             if !candidates.isEmpty {
                 let check = candidates.joined(separator: " OR ")
-                // 1文字なら候補に含まれる時点で一致する。
+                // 英数字1文字は幅違いの候補に含まれる時点で一致する。
                 condition +=
                     needsConversion
                     ? " OR ((\(check)) AND program_text(\(column)) LIKE :pattern ESCAPE '\\')"

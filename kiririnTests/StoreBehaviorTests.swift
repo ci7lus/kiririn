@@ -382,6 +382,35 @@ struct StoreBehaviorTests {
 
     @MainActor
     @Test
+    func programSearchFoldsKanaWithoutBroadcastLabels() async throws {
+        let store = CacheStore(databaseQueue: try DatabaseQueue())
+        var service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        service.name = "スホ\u{309A}ーツ局"
+        let now = Date()
+        let titles = ["ﾄﾞﾗﾏ", "ドﾗマ", "ト\u{3099}ラマ", "ドラマ", "トラマ"]
+        let programs = titles.enumerated().map { index, title in
+            let start = now.addingTimeInterval(Double(index) * 60)
+            return Program(
+                id: "\(index)", serverId: service.serverId, eventId: nil,
+                serviceId: service.serviceId, networkId: service.networkId,
+                startAt: start, endAt: start.addingTimeInterval(60), duration: 60,
+                name: title, desc: "ﾆｭｰｽ", extended: ["出演": "は\u{309A}ん"], genres: [],
+                updatedAt: nil)
+        }
+        await store.cachePrograms(programs, serverId: service.serverId)
+
+        for query in ["ドラマ", "ﾄﾞﾗﾏ", "ド", "ﾄﾞ", "ト\u{3099}"] {
+            let results = await store.searchPrograms(query: query, services: [service])
+            #expect(results.map(\.id) == ["3", "2", "1", "0"], "query = \(query)")
+        }
+        for query in ["ニュース", "ニュー", "ポ", "スポーツ", "ぱん"] {
+            let results = await store.searchPrograms(query: query, services: [service])
+            #expect(results.count == programs.count, "query = \(query)")
+        }
+    }
+
+    @MainActor
+    @Test
     func programSearchMatchesAcrossLettersAndBroadcastGlyphs() async throws {
         let store = CacheStore(databaseQueue: try DatabaseQueue())
         let service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
