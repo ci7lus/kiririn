@@ -903,7 +903,7 @@
 			repositoryURL = "https://github.com/ci7lus/libkirino.git";
 			requirement = {
 				kind = exactVersion;
-				version = 0.1.0;
+				version = 0.1.1;
 			};
 		};
 		CE44428C2FB8B9050092C2BF /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
