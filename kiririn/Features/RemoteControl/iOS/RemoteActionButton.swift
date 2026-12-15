@@ -14,19 +14,19 @@
                 VStack(spacing: 5) {
                     Image(systemName: systemImage)
                         .font(.title3)
-                        .frame(height: 22)
+                        .frame(minHeight: 22)
                         .overlay(alignment: .topTrailing) {
                             if isActive {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.caption)
                                     .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, Color.accentColor)
+                                    .foregroundStyle(.white, Color.primaryFill)
                                     .offset(x: 8, y: -5)
                             }
                         }
                     Text(title)
                         .font(.caption)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: 58)
                 .contentShape(Rectangle())

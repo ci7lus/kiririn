@@ -332,6 +332,26 @@ class ServerManager {
         return feedback.brief
     }
 
+    func playbackHeaders(serverID: String, streamURL: URL) async throws -> [String: String] {
+        guard let config = providerConfigurations[serverID], let provider = providers[serverID]
+        else { throw ServerManagerError.recordingServerUnavailable }
+
+        // サーバーの編集後も同じIDが使われるため、再生中のURLと認証先を照合する。
+        let baseURL =
+            config.type == .googledrive
+            ? GoogleDriveProvider.filesURL
+            : config.effectiveBaseURL?.appendingPathComponent("api", isDirectory: true)
+        guard let baseURL,
+            streamURL.standardized.absoluteString.hasPrefix(baseURL.standardized.absoluteString)
+        else { throw ServerManagerError.recordingServerUnavailable }
+
+        let headers = try await provider.fetchHeaders()
+        guard providers[serverID] === provider else {
+            throw ServerManagerError.recordingServerUnavailable
+        }
+        return headers
+    }
+
     private func createProvider(for config: ServerConfiguration) -> any ServerProvider {
         switch config.type {
         case .mirakurun:
@@ -340,10 +360,13 @@ class ServerManager {
             return EPGStationProvider(configuration: config)
         case .googledrive:
             let provider = GoogleDriveProvider(configuration: config)
-            provider.onConfigurationUpdated = { [weak self] newConfig in
-                Task { @MainActor [weak self] in
-                    self?.configStore.updateConfiguration(newConfig)
-                    self?.providerConfigurations[newConfig.id] = newConfig
+            provider.onConfigurationUpdated = { [weak self, weak provider] newConfig in
+                Task { @MainActor [weak self, weak provider] in
+                    guard let self, let provider, self.providers[newConfig.id] === provider else {
+                        return
+                    }
+                    self.configStore.updateConfiguration(newConfig)
+                    self.providerConfigurations[newConfig.id] = newConfig
                 }
             }
             return provider

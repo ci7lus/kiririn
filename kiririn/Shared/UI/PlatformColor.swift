@@ -3,6 +3,7 @@ import SwiftUI
 /// 明るい映像や画像の上で白い文字と記号を読めるようにする下地。
 struct MediaControlBackground: ShapeStyle {
     var standardOpacity: Double = 0.65
+    static let overVideo = MediaControlBackground(standardOpacity: 0)
 
     func resolve(in environment: EnvironmentValues) -> Color {
         if environment.accessibilityReduceTransparency { return .black }
@@ -12,8 +13,14 @@ struct MediaControlBackground: ShapeStyle {
 }
 
 extension Color {
-    static let accentText = Color("PinkAccentText")
-    static let primaryFill = Color("AccentColor")
+    @MainActor static var accentText: Color {
+        Color(AppModel.shared.playbackEngine == .kirino ? "KirinoAccentText" : "PinkAccentText")
+    }
+
+    @MainActor static var primaryFill: Color {
+        Color(AppModel.shared.playbackEngine == .kirino ? "KirinoPrimaryFill" : "AccentColor")
+    }
+
     static let favorite = Color.yellow.mix(with: .primary, by: 0.4, in: .device)
 
     static var kiririnSystemBackground: Color {
@@ -70,5 +77,22 @@ extension Color {
         #else
             return Color(nsColor: .tertiaryLabelColor)
         #endif
+    }
+}
+
+extension View {
+    func playerTheme() -> some View {
+        accentColor(.accentText)
+            .toggleStyle(PlayerToggleStyle(tint: .primaryFill))
+    }
+}
+
+private struct PlayerToggleStyle: ToggleStyle {
+    let tint: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration)
+            .toggleStyle(.automatic)
+            .tint(tint)
     }
 }

@@ -4,17 +4,21 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "build": "webpack --mode=production && cp static/bml.html dist/bml.html",
+    "build": "webpack --mode=production",
     "watch": "webpack --mode=development -w",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.cjs"
+    "test": "node --test tests/*.test.cjs",
+    "test:html5-program-info": "npm run build && node scripts/test-html5-program-info.cjs",
+    "test:html5-resource-store": "node scripts/test-html5-resource-store.cjs",
+    "test:webkit": "npm run build && node scripts/test-webkit.cjs"
   },
   "dependencies": {
     "@chinachu/aribts": "https://github.com/otya128/node-aribts/releases/download/v1.3.6/chinachu-aribts-1.3.6.tgz",
     "buffer": "^6.0.3",
     "crc-32": "^1.2.2",
     "css": "https://github.com/otya128/reworkcss-css/releases/download/v3.0.2/css-3.0.2.tgz",
-    "fast-xml-parser": "^4.0.11"
+    "fast-xml-parser": "^4.0.11",
+    "libaribhtml5": "git+https://github.com/neneka/libaribhtml5.js.git#b04a4fb292d828683edde1baf98586208052770b"
   },
   "devDependencies": {
     "@types/css": "^0.0.38",

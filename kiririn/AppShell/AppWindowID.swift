@@ -6,4 +6,5 @@ enum AppWindowID: String {
     case plugin = "plugin-window"
     case caption = "caption-window"
     case programInfo = "program-info-window"
+    case mediaInfo = "media-info-window"
 }

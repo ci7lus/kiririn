@@ -3,11 +3,24 @@ import SwiftUI
 import VLCKitAssets
 
 struct LicenseListView: View {
-    private let libraries = Library.libraries
+    private let libraries = Library.libraries.filter { !$0.isLibkirino }
+
+    private static let html5Notices: String? = {
+        let texts = ["libaribhtml5.LICENSE.txt", "libaribhtml5.NOTICES.md"].compactMap { name in
+            BMLURLSchemeHandler.resourceURL(for: URL(fileURLWithPath: "/\(name)"))
+                .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        }
+        return texts.isEmpty ? nil : texts.joined(separator: "\n\n")
+    }()
 
     var body: some View {
         Form {
             Section {
+                NavigationLink {
+                    LibkirinoAboutView()
+                } label: {
+                    Text("libkirino")
+                }
                 NavigationLink {
                     VLCKitAboutView()
                 } label: {
@@ -19,13 +32,20 @@ struct LicenseListView: View {
                     Text("web-bml")
                 }
                 NavigationLink {
+                    LicenseDetailView(name: "libaribhtml5.js", license: Self.html5Notices)
+                } label: {
+                    Text("libaribhtml5.js")
+                }
+                NavigationLink {
                     SourceHanSansAboutView()
                 } label: {
-                    Text("源ノ角ゴシック (Source Han Sans)")
+                    Text("源ノ角ゴシック（Source Han Sans）")
                 }
                 ForEach(libraries) { library in
                     NavigationLink {
-                        LicenseDetailView(library: library)
+                        LicenseDetailView(
+                            name: library.name, distributionURL: library.url,
+                            license: library.licenseBody)
                     } label: {
                         Text(library.name)
                     }
@@ -33,7 +53,7 @@ struct LicenseListView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("ライセンス")
+        .navigationTitle("権利表記")
         #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -41,7 +61,7 @@ struct LicenseListView: View {
 }
 
 private struct WebBMLAboutView: View {
-    private let sourceCodeURL = URL(string: "https://github.com/otya128/web-bml")!
+    private let distributionURL = URL(string: "https://github.com/otya128/web-bml")!
     private let license = """
         MIT License
 
@@ -67,22 +87,7 @@ private struct WebBMLAboutView: View {
         """
 
     var body: some View {
-        Form {
-            Section {
-                Link("ソースコード", destination: sourceCodeURL)
-            }
-
-            Section("ライセンス") {
-                Text(license)
-                    .font(.caption)
-                    .textSelection(.enabled)
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("web-bml")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
+        LicenseDetailView(name: "web-bml", distributionURL: distributionURL, license: license)
     }
 }
 
@@ -94,65 +99,35 @@ private struct SourceHanSansAboutView: View {
     }()
 
     var body: some View {
-        Form {
-            Section {
-                if let url = URL(
-                    string: "https://github.com/adobe-fonts/source-han-sans/releases/tag/2.005R"
-                ) {
-                    Link("配布元", destination: url)
-                }
-            }
-
-            Section("ライセンス") {
-                if let licenseNotices = Self.licenseNotices {
-                    Text(licenseNotices)
-                        .font(.caption)
-                        .textSelection(.enabled)
-                } else {
-                    Text("ライセンス情報が見つかりません")
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .navigationTitle("源ノ角ゴシック (Source Han Sans)")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
+        LicenseDetailView(
+            name: "源ノ角ゴシック（Source Han Sans）",
+            distributionURL: URL(
+                string: "https://github.com/adobe-fonts/source-han-sans/releases/tag/2.005R"),
+            license: Self.licenseNotices)
     }
 }
 
 private struct VLCKitAboutView: View {
-    private let sourceCodeURL = URL(string: "https://github.com/neneka/vlckit")!
+    private let distributionURL = URL(string: "https://github.com/neneka/vlckit")!
     private let licenseNotices = VLCKitAssets.licenseNotices
 
     var body: some View {
-        Form {
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(
-                        "本アプリはVLCKitをGNU Lesser General Public License v2.1の規定に基づき動的にリンクして使用しています。"
-                    )
-                    Text(
-                        "ユーザーは、LGPLの条項に従ってVLCKitのソースコードを入手、改変、および再配布する権利を有します。"
-                    )
-                }
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-
-                Link(destination: sourceCodeURL) {
-                    Text("ソースコード")
-                }
-            }
-
-            Section("ライセンス") {
+        LicenseDetailView(
+            name: "VLCKit", distributionURL: distributionURL,
+            license: licenseNotices.first { $0.name == "VLCKit" }?.text,
+            introduction: """
+                本アプリはVLCKitをGNU Lesser General Public License v2.1の規定に基づき動的にリンクして使用しています。
+                ユーザーは、LGPLの条項に従ってVLCKitのソースコードを入手、改変、および再配布する権利を有します。
+                """
+        ) {
+            Section("依存ライブラリ") {
                 if licenseNotices.isEmpty {
                     Text("ライセンス情報が見つかりません")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(licenseNotices) { notice in
+                    ForEach(licenseNotices.filter { $0.name != "VLCKit" }) { notice in
                         NavigationLink {
-                            VLCKitLicenseNoticeView(notice: notice)
+                            LicenseDetailView(name: notice.name, license: notice.text)
                         } label: {
                             Text(notice.name)
                         }
@@ -160,49 +135,10 @@ private struct VLCKitAboutView: View {
                 }
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("VLCKit")
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
     }
 }
 
-private struct VLCKitLicenseNoticeView: View {
-    let notice: VLCKitLicenseNotice
-
-    var body: some View {
-        ScrollView {
-            Text(notice.text)
-                #if os(iOS)
-                    .font(.caption)
-                #else
-                    .font(.body)
-                #endif
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
-        }
-        .navigationTitle(notice.name)
-        #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-        #endif
-    }
-}
-
-private struct LicenseDetailView: View {
-    let library: Library
-
-    var body: some View {
-        LicenseView(library: library)
-            .licenseViewStyle(.withRepositoryAnchorLink)
-            .navigationTitle(library.name)
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-    }
-}
-
-#Preview("ライセンス") {
+#Preview("権利表記") {
     NavigationStack {
         LicenseListView()
     }

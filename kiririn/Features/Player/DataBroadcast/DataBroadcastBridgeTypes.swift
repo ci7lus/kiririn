@@ -149,21 +149,3 @@ nonisolated struct BMLModuleResourcesPayload: Encodable, Sendable {
     let version: Int
     let files: [BMLModuleFile]
 }
-
-// MARK: - Native -> Web bridge payloads
-// Mirrors web-bml/server/ws_api.ts's ProgramInfoMessage exactly (field names
-// and all) so it can be forwarded to `bmlBrowser.emitMessage` unchanged by
-// the JS adapter - see web/bml/src/types.ts's NativeToWebMessage.
-
-nonisolated struct BMLProgramInfoPayload: Encodable, Sendable {
-    let type = "programInfo"
-    let originalNetworkId: Int?
-    let transportStreamId: Int?
-    let serviceId: Int?
-    let eventId: Int?
-    let eventName: String?
-    let startTimeUnixMillis: Double?
-    let durationSeconds: Double?
-    let indefiniteDuration: Bool?
-    let networkId: Int?
-}

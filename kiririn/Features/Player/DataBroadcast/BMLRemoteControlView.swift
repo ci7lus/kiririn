@@ -17,6 +17,7 @@ struct BMLRemoteControlView: View {
                 isDataButtonEnabled: playerState.bmlAvailable,
                 enabledGroups: playerState.bmlContentVisible ? usedKeyGroups : []
             ),
+            dataButtonStatusText: playerState.dataBroadcastSession?.dataButtonStatusText,
             showsDataButton: showsDataButton,
             verticalSpacing: verticalSpacing
         ) { key in

@@ -28,4 +28,13 @@ async function loadRuntime(source) {
     }
 }
 
-module.exports = { loadRuntime };
+async function buildReceiverFixture(directory) {
+    const filename = "hybridcast-receiver.js";
+    await compile({
+        entry: config.entry["hybridcast-receiver"],
+        output: { path: path.resolve(directory), filename },
+    });
+    return path.join(directory, filename);
+}
+
+module.exports = { loadRuntime, buildReceiverFixture };

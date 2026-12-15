@@ -45,6 +45,7 @@
         private final class Field {
             var observation: NSKeyValueObservation?
             var appliedValue: NSAttributedString?
+            var appliedFont: NSFont?
         }
 
         private weak var window: NSWindow?
@@ -202,9 +203,15 @@
                         }
                     }
                 }
+                guard let font = SourceHanSansFont.shared else { continue }
+                if field.appliedFont == nil || view.font != field.appliedFont {
+                    let baseFont = view.font ?? .titleBarFont(ofSize: 13)
+                    let cascadingFont = font.cascadingFont(from: baseFont) as NSFont
+                    field.appliedFont = cascadingFont
+                    if view.font != cascadingFont { view.font = cascadingFont }
+                }
                 let current = view.attributedStringValue
                 if let applied = field.appliedValue, current.isEqual(to: applied) { continue }
-                guard let font = SourceHanSansFont.shared else { continue }
                 let styled = font.styled(
                     current, defaultFont: view.font ?? .titleBarFont(ofSize: 13)
                 )

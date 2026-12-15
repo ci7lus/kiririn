@@ -2,6 +2,7 @@
     import SwiftUI
 
     struct RemotePlayerHeaderView: View, Equatable {
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
         let player: RemotePlayerSnapshot
 
         static func == (lhs: Self, rhs: Self) -> Bool {
@@ -16,17 +17,17 @@
                 Image(systemName: "tv")
                     .font(.title2)
                     .foregroundStyle(.secondary)
-                    .frame(width: 36, height: 36)
+                    .frame(minWidth: 36, minHeight: 36)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(player.title)
                         .broadcastFont(.headline, weight: .semibold)
-                        .lineLimit(2)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                     if let serviceName = player.serviceName {
                         Text(serviceName)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     }
                 }
 

@@ -38,6 +38,36 @@ final class AppModel {
     var focusedPlayerID: String?
     var recordingsSearchText = ""
 
+    var playbackEngine = PlayerPlaybackEngine.selected {
+        didSet {
+            guard oldValue != playbackEngine else { return }
+            PlayerPlaybackEngine.selected = playbackEngine
+            #if os(macOS)
+                Self.applyPlayerAccent(playbackEngine)
+            #endif
+        }
+    }
+
+    var showsDataBroadcastReceivingIndicator = DataBroadcastSettings.receivingIndicatorEnabled() {
+        didSet {
+            guard oldValue != showsDataBroadcastReceivingIndicator else { return }
+            AppEnvironment.defaults.set(
+                showsDataBroadcastReceivingIndicator,
+                forKey: DataBroadcastSettings.receivingIndicatorKey)
+        }
+    }
+
+    var isCommercialSkipEnabled = PlayerCommercialSkipSettings.isEnabled() {
+        didSet {
+            guard oldValue != isCommercialSkipEnabled else { return }
+            AppEnvironment.defaults.set(
+                isCommercialSkipEnabled, forKey: PlayerCommercialSkipSettings.enabledKey)
+            for state in activePlayerStates {
+                state.setCommercialSkipEnabled(isCommercialSkipEnabled)
+            }
+        }
+    }
+
     var pendingPluginInstallPreviews: [PluginInstallPreview] = []
     var pendingPluginInstallErrorMessage: String?
 
@@ -72,7 +102,35 @@ final class AppModel {
         _ = loggingBootstrapToken
     }
 
+    #if os(macOS)
+        static let playerCharacterShortcutsKey = "playerCharacterShortcutsEnabled"
+
+        private static func applyPlayerAccent(_ engine: PlayerPlaybackEngine) {
+            guard !AppEnvironment.isTesting else { return }
+            // NSMenuと別プロセスのNSOpenPanelはアプリ固有のアクセントカラーを参照する。
+            let defaults = AppEnvironment.defaults
+            let key = "AppleAccentColor"
+            let orange = 1
+            let ownershipKey = "playerAccentColorOwned"
+            if engine == .kirino {
+                guard defaults.object(forKey: key) == nil else { return }
+                defaults.set(orange, forKey: key)
+                defaults.set(true, forKey: ownershipKey)
+            } else {
+                guard defaults.bool(forKey: ownershipKey) else { return }
+                defaults.removeObject(forKey: ownershipKey)
+                guard defaults.integer(forKey: key) == orange else { return }
+                defaults.removeObject(forKey: key)
+            }
+            DistributedNotificationCenter.default().post(
+                name: .init("AppleAquaColorVariantChanged"), object: Bundle.main.bundleIdentifier)
+        }
+    #endif
+
     private init() {
+        #if os(macOS)
+            Self.applyPlayerAccent(PlayerPlaybackEngine.selected)
+        #endif
         let store = ServerConfigStore()
         configStore = store
         let manager = ServerManager(configStore: store)
@@ -299,6 +357,7 @@ final class AppModel {
 
     func registerActivePlayerState(_ state: PlayerState) {
         guard !activePlayerStates.contains(where: { $0 === state }) else { return }
+        state.setCommercialSkipEnabled(isCommercialSkipEnabled)
         activePlayerStates.append(state)
         openRequestCoordinator.register(state)
     }

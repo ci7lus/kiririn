@@ -1,4 +1,5 @@
 import ARIBStandardKit
+import Accessibility
 import Combine
 import KppxKit
 import OrderedCollections
@@ -30,12 +31,20 @@ struct PlayerOverlayView_iOS: View {
         let isSplitAtFold: Bool
     }
 
+    private struct ScrubStart {
+        let position: Float
+        let time: Double
+        let duration: Double
+    }
+
     private static let expandedProgressHeight: CGFloat = 2
     private static let expandedSeekThumbHitHeight: CGFloat = 44
+    private static let miniPlayerCornerRadius: CGFloat = 14
 
     @State var playerState: PlayerState
+    @FocusState private var controlsFocused: Bool
     @AppStorage(DataBroadcastSettings.enabledKey, store: AppEnvironment.defaults) private
-        var isDataBroadcastEnabled = false
+        var isDataBroadcastEnabled = DataBroadcastSettings.enabledDefault
     @Environment(\.self) private var environment
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     #if os(macOS)
@@ -62,8 +71,7 @@ struct PlayerOverlayView_iOS: View {
     @State private var isInfoSheetVisible = true
     @State private var lowerTabSelection = "caption"
     @State private var selectedPluginID: UUID?
-    @State private var initialScrubTime: Double?
-    @State private var initialScrubPosition: Float?
+    @State private var scrubStart: ScrubStart?
     @State private var seekFeedbackText = ""
     @State private var isSeekFeedbackVisible = false
     @State private var seekFeedbackHideTask: DispatchWorkItem?
@@ -102,29 +110,28 @@ struct PlayerOverlayView_iOS: View {
     private var displayTime: Double {
         if playerState.isScrubbing,
             let pos = playerState.scrubPosition,
-            let initPos = initialScrubPosition,
-            let initTime = initialScrubTime,
-            displayDuration > 0
+            let scrubStart, scrubStart.duration > 0
         {
-            let delta = Double(pos - initPos)
-            return min(max(0, initTime + delta * displayDuration), displayDuration)
+            let delta = Double(pos - scrubStart.position) * scrubStart.duration
+            return min(max(0, scrubStart.time + delta), scrubStart.duration)
         }
-        return playerState.playbackStatus.time
+        return playerState.playbackTimelineTime
     }
 
     private var displayDuration: Double {
-        playerState.currentPlayable?.length ?? 0
+        if playerState.isScrubbing, let scrubStart { return scrubStart.duration }
+        return playerState.playbackTimelineDuration
     }
 
     private var isSeekActionAvailable: Bool {
-        return playerState.player?.isSeekable ?? false
+        return playerState.isPlaybackSeekable
     }
 
     private var displayProgress: Double {
         if playerState.isScrubbing, let scrub = playerState.scrubPosition {
             return Double(scrub)
         }
-        return Double(playerState.playbackStatus.position)
+        return playerState.playbackTimelineProgress
     }
 
     private func showsOrientationLockButton(inFullscreenLayout: Bool) -> Bool {
@@ -210,6 +217,7 @@ struct PlayerOverlayView_iOS: View {
                 }
             }
             .onChange(of: usesFullscreenLayout) { _, isFullscreen in
+                cancelScrub()
                 if !isFullscreen {
                     resetLandscapeBMLRemote()
                 }
@@ -236,6 +244,7 @@ struct PlayerOverlayView_iOS: View {
             .buttonStyle(.plain)
         #endif
         .onChange(of: playerState.currentPlayable?.id) {
+            cancelScrub()
             withAnimation(.easeOut(duration: 0.22)) {
                 isInfoSheetVisible = true
             }
@@ -251,6 +260,7 @@ struct PlayerOverlayView_iOS: View {
             ensureLowerTabSelection()
         }
         .onChange(of: playerState.mode) { oldMode, newMode in
+            cancelScrub()
             isInfoSheetVisible = true
             if newMode == .mini {
                 miniEntrySourceMode = oldMode
@@ -259,7 +269,19 @@ struct PlayerOverlayView_iOS: View {
                 }
             }
         }
+        .onChange(
+            of: controlsFocused || environment.accessibilityVoiceOverEnabled
+                || environment.accessibilitySwitchControlEnabled, initial: true
+        ) { _, keepVisible in
+            guard keepVisible != playerState.keepsControlsVisible else { return }
+            playerState.keepsControlsVisible = keepVisible
+            if keepVisible || playerState.showControls { playerState.setControlsVisible(true) }
+        }
+        .onChange(of: playerState.showControls) { _, visible in
+            if !visible { cancelScrub() }
+        }
         .onDisappear {
+            cancelScrub()
             orientationToggleTask?.cancel()
             orientationToggleTask = nil
             if isLandscapeOrientationLocked {
@@ -276,12 +298,16 @@ struct PlayerOverlayView_iOS: View {
                 showCaptureFeedback(text: "キャプチャを撮影しました", systemImage: "camera.fill")
             }
         }
+        .onChange(of: playerState.seekFeedbackRequest?.id) {
+            guard let request = playerState.seekFeedbackRequest else { return }
+            showSeekFeedback(text: request.text, duration: request.duration)
+        }
         .sheet(
-            item: Binding(
+            item: Binding<DataBroadcastSession.InputRequest?>(
                 get: { playerState.dataBroadcastSession?.inputRequest },
                 set: { _ in }
             )
-        ) { request in
+        ) { (request: DataBroadcastSession.InputRequest) in
             BMLTextInputView(
                 request: request,
                 onSubmit: {
@@ -293,6 +319,7 @@ struct PlayerOverlayView_iOS: View {
             )
             .presentationDetents([request.isMultiline ? .medium : .height(260)])
         }
+        .modifier(PlayerOperationErrorAlert(playerState: playerState))
         .onChange(of: playerState.isRecording) { oldValue, newValue in
             if newValue {
                 showCaptureFeedback(text: "録画開始", systemImage: "record.circle.fill")
@@ -302,10 +329,41 @@ struct PlayerOverlayView_iOS: View {
         }
     }
 
-    @ViewBuilder
     private func persistentPlayerView(surfaceFrame: CGRect) -> some View {
-        if let player = playerState.player {
-            let frame = bmlVideoFrame(in: surfaceFrame)
+        let radius = playerState.mode == .mini ? Self.miniPlayerCornerRadius : 0
+        return ZStack {
+            playerLayers(in: CGRect(origin: .zero, size: surfaceFrame.size))
+        }
+        .frame(width: surfaceFrame.width, height: surfaceFrame.height)
+        .clipShape(.rect(cornerRadius: radius))
+        .position(x: surfaceFrame.midX, y: surfaceFrame.midY)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    private func playerLayers(in surfaceFrame: CGRect) -> some View {
+        let session = playerState.dataBroadcastSession
+        let stageFrame = session?.stageFrame(in: surfaceFrame) ?? surfaceFrame
+        let videoFrame =
+            playerState.bmlContentVisible
+            ? session?.videoFrame(in: stageFrame) ?? stageFrame : surfaceFrame
+        if playerState.bmlContentVisible,
+            let rgb = session?.backgroundColorRGB
+        {
+            Color(
+                .sRGB, red: Double((rgb >> 16) & 255) / 255,
+                green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255
+            )
+            .frame(width: stageFrame.width, height: stageFrame.height)
+            .position(x: stageFrame.midX, y: stageFrame.midY)
+        }
+        if let session = playerState.kirinoEngine {
+            KirinoDisplayLayerView(session: session, playerState: playerState)
+                .frame(width: videoFrame.width, height: videoFrame.height)
+                .clipped()
+                .position(x: videoFrame.midX, y: videoFrame.midY)
+                .transaction { $0.disablesAnimations = true }
+        } else if let player = playerState.player {
             ZStack {
                 Color.black
 
@@ -325,24 +383,37 @@ struct PlayerOverlayView_iOS: View {
                     }
                 )
             }
-            .frame(width: frame.width, height: frame.height)
-            .clipShape(.rect(cornerRadius: playerState.mode == .mini ? 14 : 0))
-            .position(x: frame.midX, y: frame.midY)
-            .allowsHitTesting(false)
+            .frame(width: videoFrame.width, height: videoFrame.height)
+            .clipped()
+            .position(x: videoFrame.midX, y: videoFrame.midY)
         }
 
-        if let session = playerState.dataBroadcastSession {
+        if playerState.bmlContentVisible,
+            session?.hidesVideo == true
+        {
+            let rgb = session?.backgroundColorRGB ?? 0
+            Color(
+                .sRGB, red: Double((rgb >> 16) & 255) / 255,
+                green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255
+            )
+            .frame(width: stageFrame.width, height: stageFrame.height)
+            .position(x: stageFrame.midX, y: stageFrame.midY)
+        }
+
+        if let session {
             BMLOverlayView_iOS(session: session)
                 .id(ObjectIdentifier(session.webView))
-                .frame(width: surfaceFrame.width, height: surfaceFrame.height)
-                .clipShape(.rect(cornerRadius: playerState.mode == .mini ? 14 : 0))
-                .position(x: surfaceFrame.midX, y: surfaceFrame.midY)
+                .onChange(of: surfaceFrame.size, initial: true) { _, size in
+                    session.playerSize = size
+                }
+                .frame(width: stageFrame.width, height: stageFrame.height)
+                .clipped()
+                .position(x: stageFrame.midX, y: stageFrame.midY)
                 .opacity(playerState.bmlContentVisible ? 1 : 0)
-                .allowsHitTesting(false)
                 .ignoresSafeArea(edges: verticalSizeClass == .compact ? .bottom : [])
         }
 
-        if playerState.player != nil {
+        if playerState.hasActivePlaybackEngine {
             ForEach(playerState.availableOverlayPlugins) { plugin in
                 PluginOverlayView(
                     pluginDefinition: plugin,
@@ -355,31 +426,18 @@ struct PlayerOverlayView_iOS: View {
                 )
                 .id(plugin.id)
                 .frame(width: surfaceFrame.width, height: surfaceFrame.height)
-                .clipShape(.rect(cornerRadius: playerState.mode == .mini ? 14 : 0))
-                .position(x: surfaceFrame.midX, y: surfaceFrame.midY)
                 .opacity(playerState.showingPluginOverlay ? 1 : 0)
-                .allowsHitTesting(false)
                 .ignoresSafeArea(edges: verticalSizeClass == .compact ? .bottom : [])
             }
         }
-    }
 
-    private func bmlVideoFrame(in surfaceFrame: CGRect) -> CGRect {
-        guard playerState.bmlContentVisible,
-            let session = playerState.dataBroadcastSession,
-            let videoRect = session.videoRect,
-            session.webView.bounds.width > 0,
-            session.webView.bounds.height > 0
-        else { return surfaceFrame }
-
-        let scaleX = surfaceFrame.width / session.webView.bounds.width
-        let scaleY = surfaceFrame.height / session.webView.bounds.height
-        return CGRect(
-            x: surfaceFrame.minX + videoRect.minX * scaleX,
-            y: surfaceFrame.minY + videoRect.minY * scaleY,
-            width: videoRect.width * scaleX,
-            height: videoRect.height * scaleY
-        )
+        if appModel.showsDataBroadcastReceivingIndicator, let session,
+            let indicator = session.receivingIndicator
+        {
+            BMLReceivingOverlay(
+                indicator: indicator, isWaiting: session.isWaitingForData,
+                scale: min(1, max(0.6, surfaceFrame.width / 1280)))
+        }
     }
 
     private func expandedPortraitLayout(in geo: GeometryProxy) -> ExpandedPortraitLayout {
@@ -476,7 +534,7 @@ struct PlayerOverlayView_iOS: View {
                 ? Self.expandedSeekThumbHitHeight / 2 - seekThumbBottomInset : 0
 
             ZStack(alignment: .top) {
-                if playerState.player == nil {
+                if !playerState.hasActivePlaybackEngine {
                     Color.black
                 } else {
                     VStack(spacing: 0) {
@@ -534,13 +592,21 @@ struct PlayerOverlayView_iOS: View {
                         )
                         .opacity(playerState.showControls && dragOffset == 0 ? 1 : 0)
                         .allowsHitTesting(playerState.showControls && dragOffset == 0)
+                        .accessibilityHidden(!playerState.showControls || dragOffset != 0)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        commercialBreakNotice
+                            .padding(.bottom, 32 + seekBottomPadding)
+                            .padding(.trailing, commercialBreakTrailingPadding)
                     }
 
-                    if isSeekActionAvailable && !(playerState.showControls && dragOffset == 0) {
+                    if playerState.showsPlaybackTimeline
+                        && !(playerState.showControls && dragOffset == 0)
+                    {
                         GeometryReader { pGeo in
                             ZStack(alignment: .leading) {
-                                Color.gray.opacity(0.3)
-                                Color.accentColor
+                                prefersHighContrast ? Color.black : Color.gray.opacity(0.3)
+                                timelineColor
                                     .frame(width: pGeo.size.width * CGFloat(displayProgress))
                             }
                         }
@@ -552,7 +618,7 @@ struct PlayerOverlayView_iOS: View {
                 .gesture(
                     DragGesture()
                         .onChanged { value in
-                            if value.translation.height > 0 {
+                            if !playerState.isScrubbing && value.translation.height > 0 {
                                 dragOffset = value.translation.height
                                 if playerState.showControls {
                                     withAnimation(.easeInOut(duration: 0.1)) {
@@ -562,7 +628,7 @@ struct PlayerOverlayView_iOS: View {
                             }
                         }
                         .onEnded { value in
-                            if value.translation.height > 100 {
+                            if dragOffset > 0 && value.translation.height > 100 {
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                                     playerState.collapse()
                                 }
@@ -575,6 +641,7 @@ struct PlayerOverlayView_iOS: View {
 
                 if isSeekActionAvailable && playerState.showControls && dragOffset == 0 {
                     expandedSeekThumbHitArea(width: videoFrame.width)
+                        .accessibilityHidden(true)
                         .position(
                             x: videoFrame.midX,
                             y: videoFrame.maxY - seekThumbBottomInset - seekBottomPadding
@@ -601,7 +668,7 @@ struct PlayerOverlayView_iOS: View {
                 .frame(width: hitWidth, height: hitHeight)
                 .contentShape(Rectangle())
                 .gesture(
-                    DragGesture(minimumDistance: 0)
+                    DragGesture(minimumDistance: 0, coordinateSpace: .global)
                         .onChanged { value in
                             updateScrubFromThumbDrag(
                                 translationX: value.translation.width,
@@ -635,7 +702,7 @@ struct PlayerOverlayView_iOS: View {
     ) -> some View {
         ZStack {
             Group {
-                if playerState.player == nil {
+                if !playerState.hasActivePlaybackEngine {
                     Color.black
                 } else {
                     Color.clear
@@ -651,36 +718,26 @@ struct PlayerOverlayView_iOS: View {
                 .allowsHitTesting(!playerState.showControls)
 
             feedbackOverlays(height: height, usesFullscreenLayout: false)
+                .zIndex(1)
 
-            Group {
-                Button {
-                    playerState.setVolume(playerState.volume + 10)
-                    showVolumeFeedback()
-                } label: {
-                    Color.white.frame(width: 1, height: 1)
-                }
-                .keyboardShortcut(.upArrow, modifiers: [])
-                .opacity(0.01)
-
-                Button {
-                    playerState.setVolume(playerState.volume - 10)
-                    showVolumeFeedback()
-                } label: {
-                    Color.white.frame(width: 1, height: 1)
-                }
-                .keyboardShortcut(.downArrow, modifiers: [])
-                .opacity(0.01)
-            }
-            .allowsHitTesting(true)
+            volumeShortcuts
 
             if showsControlsOverlay {
                 videoControlsOverlay(width: width, height: height)
                     .opacity(playerState.showControls && dragOffset == 0 ? 1 : 0)
                     .allowsHitTesting(playerState.showControls && dragOffset == 0)
+                    .accessibilityHidden(!playerState.showControls || dragOffset != 0)
             }
 
         }
         .frame(width: width, height: height)
+        .overlay(alignment: .bottomTrailing) {
+            if showsControlsOverlay {
+                commercialBreakNotice
+                    .padding(.bottom, 20)
+                    .padding(.trailing, commercialBreakTrailingPadding)
+            }
+        }
         .clipped()
         .animation(.easeInOut(duration: 0.18), value: playerState.showsPlaybackLoadingIndicator)
         .animation(.easeInOut(duration: 0.2), value: playerState.showControls)
@@ -751,9 +808,17 @@ struct PlayerOverlayView_iOS: View {
                     }
             )
 
-            BMLRemoteControlView(playerState: playerState)
+            ScrollView {
+                if environment.dynamicTypeSize.isAccessibilitySize {
+                    BMLRemoteControlView(playerState: playerState, layout: .touch)
+                        .padding(12)
+                } else {
+                    BMLRemoteControlView(playerState: playerState)
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .frame(width: 220)
+        .frame(width: 220, height: min(360, max(0, geo.size.height - 16)))
         .foregroundStyle(.primary)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .position(landscapeBMLRemotePosition(in: geo))
@@ -790,6 +855,48 @@ struct PlayerOverlayView_iOS: View {
     }
 
     @ViewBuilder
+    private var volumeShortcuts: some View {
+        if playerState.supportsPlayerVolume {
+            Group {
+                Button("") {
+                    playerState.setVolume(playerState.volume + 10)
+                    showVolumeFeedback()
+                }
+                .keyboardShortcut(playerState.playbackNavigationShortcut(.upArrow))
+
+                Button("") {
+                    playerState.setVolume(playerState.volume - 10)
+                    showVolumeFeedback()
+                }
+                .keyboardShortcut(playerState.playbackNavigationShortcut(.downArrow))
+            }
+            .buttonStyle(.plain)
+            .frame(width: 1, height: 1)
+            .opacity(0.01)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .focusable(false)
+        }
+    }
+
+    private var prefersHighContrast: Bool {
+        environment.colorSchemeContrast == .increased || environment.accessibilityReduceTransparency
+    }
+
+    private var timelineColor: Color {
+        prefersHighContrast ? .white : .accentColor
+    }
+
+    private var controlsBackdrop: LinearGradient {
+        let edge = Color.black.opacity(prefersHighContrast ? 0.7 : 0.4)
+        let center = Color.black.opacity(0.2)
+        return LinearGradient(
+            colors: [edge, edge, center, center, center, edge, edge],
+            startPoint: .top, endPoint: .bottom
+        )
+    }
+
+    @ViewBuilder
     private func videoControlsOverlay(
         width: CGFloat, height: CGFloat, seekBottomPadding: CGFloat = 0
     ) -> some View {
@@ -798,7 +905,7 @@ struct PlayerOverlayView_iOS: View {
                 .contentShape(Rectangle())
                 .onTapGesture { playerState.tapControls() }
 
-            Color.black.opacity(0.2)
+            controlsBackdrop
                 .allowsHitTesting(false)
 
             videoTapZonesOverlay(width: width, height: height)
@@ -829,283 +936,151 @@ struct PlayerOverlayView_iOS: View {
 
         }
         .frame(width: width, height: height)
+        .focused($controlsFocused)
     }
 
     @ViewBuilder
-    private func transportControls(
-        width: CGFloat,
-        height: CGFloat,
-        isFullscreen: Bool
-    )
-        -> some View
+    private func transportControls(width: CGFloat, height: CGFloat, isFullscreen: Bool) -> some View
     {
-        if #available(iOS 26, *), isFullscreen {
-            glassTransportControls(width: width, height: height, isFullscreen: isFullscreen)
-        } else if isFullscreen {
-            legacyFullscreenTransportControls()
-        } else {
-            videoTransportControls()
-        }
-    }
-
-    @available(iOS 26.0, *)
-    private func glassTransportControls(width: CGFloat, height: CGFloat, isFullscreen: Bool)
-        -> some View
-    {
-        let metrics = transportMetrics(
-            width: width, height: height, isFullscreen: isFullscreen)
-        return GlassEffectContainer(spacing: metrics.spacing) {
-            if isSeekActionAvailable && displayDuration > 0 {
-                HStack(spacing: metrics.spacing) {
-                    Button {
-                        seekToBeginning()
-                    } label: {
-                        glassTransportIcon(
-                            systemName: "backward.end.fill",
-                            fontSize: metrics.sideIconSize,
-                            weight: .semibold,
-                            buttonSize: metrics.sideButtonSize
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("先頭に戻る")
-
-                    Button {
-                        seekBackward()
-                    } label: {
-                        glassTransportIcon(
-                            systemName: "gobackward.10",
-                            fontSize: metrics.sideIconSize,
-                            weight: .semibold,
-                            buttonSize: metrics.sideButtonSize
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.leftArrow, modifiers: [])
-                    .accessibilityLabel("10秒戻る")
-
-                    Button {
-                        playerState.togglePlayPause()
-                    } label: {
-                        glassTransportIcon(
-                            systemName: playerState.isPlaying ? "pause.fill" : "play.fill",
-                            fontSize: metrics.centerIconSize,
-                            weight: .bold,
-                            buttonSize: metrics.centerButtonSize
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.space, modifiers: [])
-                    .accessibilityLabel(playerState.isPlaying ? "一時停止" : "再生")
-
-                    Button {
-                        seekForward()
-                    } label: {
-                        glassTransportIcon(
-                            systemName: "goforward.10",
-                            fontSize: metrics.sideIconSize,
-                            weight: .semibold,
-                            buttonSize: metrics.sideButtonSize
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.rightArrow, modifiers: [])
-                    .accessibilityLabel("10秒進む")
-
-                    Color.clear
-                        .frame(width: metrics.sideButtonSize, height: metrics.sideButtonSize)
-                        .accessibilityHidden(true)
-                }
-            } else {
+        let metrics = transportMetrics(width: width, height: height, isFullscreen: isFullscreen)
+        let buttons = HStack(spacing: metrics.spacing) {
+            if showsRewindTransportControls {
                 Button {
-                    playerState.togglePlayPause()
+                    seekToBeginning()
                 } label: {
-                    glassTransportIcon(
-                        systemName: playerState.isPlaying ? "pause.fill" : "play.fill",
-                        fontSize: metrics.centerIconSize,
-                        weight: .bold,
-                        buttonSize: metrics.centerButtonSize
-                    )
+                    transportIcon("backward.end.fill", metrics: metrics, isFullscreen: isFullscreen)
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.space, modifiers: [])
-                .accessibilityLabel(playerState.isPlaying ? "一時停止" : "再生")
+                .disabled(!showsSeekTransportControls || !isSeekActionAvailable)
+                .accessibilityLabel("先頭に戻る")
+                .opacity(showsSeekTransportControls ? 1 : 0)
+                .accessibilityHidden(!showsSeekTransportControls)
+
+                Button {
+                    seekBackward()
+                } label: {
+                    transportIcon("gobackward.10", metrics: metrics, isFullscreen: isFullscreen)
+                }
+                .keyboardShortcut(playerState.playbackNavigationShortcut(.leftArrow))
+                .disabled(!playerState.canRewindPlayback)
+                .accessibilityLabel("10秒戻る")
+            }
+
+            Button {
+                playerState.togglePlayPause()
+            } label: {
+                transportIcon(
+                    playerState.isPlaying ? "pause.fill" : "play.fill",
+                    metrics: metrics, isFullscreen: isFullscreen, isPrimary: true)
+            }
+            .keyboardShortcut(playerState.playbackNavigationShortcut(.space))
+            .disabled(!playerState.canTogglePlayPause)
+            .opacity(playerState.canTogglePlayPause ? 1 : 0.4)
+            .accessibilityLabel(playerState.isPlaying ? "一時停止" : "再生")
+
+            if showsRewindTransportControls {
+                Button {
+                    seekForward()
+                } label: {
+                    transportIcon("goforward.10", metrics: metrics, isFullscreen: isFullscreen)
+                }
+                .keyboardShortcut(
+                    showsSeekTransportControls
+                        ? playerState.playbackNavigationShortcut(.rightArrow) : nil
+                )
+                .disabled(!showsSeekTransportControls || !playerState.canSeekByTime)
+                .accessibilityLabel("10秒進む")
+                .opacity(showsSeekTransportControls ? 1 : 0)
+                .accessibilityHidden(!showsSeekTransportControls)
+
+                trailingTransportSlot(size: metrics.sideButtonSize) { symbol in
+                    transportIcon(symbol, metrics: metrics, isFullscreen: isFullscreen)
+                }
             }
         }
-        .frame(maxWidth: .infinity)
+        .buttonStyle(.plain)
+
+        if #available(iOS 26, *), isFullscreen {
+            GlassEffectContainer(spacing: metrics.spacing) { buttons }
+        } else {
+            buttons
+        }
     }
 
-    @available(iOS 26.0, *)
-    private func glassTransportIcon(
-        systemName: String,
-        fontSize: CGFloat,
-        weight: Font.Weight,
-        buttonSize: CGFloat
+    private var showsSeekTransportControls: Bool {
+        (playerState.showsPlaybackTimeline && displayDuration > 0)
+            || playerState.commercialSkipControl != nil
+    }
+
+    private var showsRewindTransportControls: Bool {
+        showsSeekTransportControls || playerState.showsPlaybackRewindControl
+    }
+
+    @ViewBuilder
+    private func transportIcon(
+        _ symbol: String, metrics: TransportControlMetrics, isFullscreen: Bool,
+        isPrimary: Bool = false
     ) -> some View {
-        Image(systemName: systemName)
-            .font(.system(size: fontSize, weight: weight))
+        let size = isPrimary ? metrics.centerButtonSize : metrics.sideButtonSize
+        let icon = Image(systemName: symbol)
+            .font(
+                .system(
+                    size: isPrimary ? metrics.centerIconSize : metrics.sideIconSize,
+                    weight: isPrimary ? .bold : (isFullscreen ? .semibold : .medium))
+            )
             .foregroundStyle(.white)
-            .frame(width: buttonSize, height: buttonSize)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .contentShape(.circle)
+            .frame(width: size, height: size)
+            .background(MediaControlBackground.overVideo, in: Circle())
+            .contentShape(Rectangle())
+
+        if #available(iOS 26, *), isFullscreen {
+            icon.glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            icon.shadow(color: .black.opacity(0.65), radius: 2, y: 1)
+        }
     }
 
     private func transportMetrics(width: CGFloat, height: CGFloat, isFullscreen: Bool)
         -> TransportControlMetrics
     {
-        let baseSideButtonSize: CGFloat = 64
-        let baseCenterButtonSize: CGFloat = 94
-        let baseSideIconSize: CGFloat = 34
-        let baseCenterIconSize: CGFloat = 46
-        let baseSpacing: CGFloat = isFullscreen ? 26 : 22
-        let requiredWidth =
-            baseSideButtonSize * 4 + baseCenterButtonSize + baseSpacing * 4
-        let fittingScale = max(width - 24, 1) / requiredWidth
-        if isFullscreen {
-            let heightScale = min(max(min(width, height) / 390, 0.92), 1.08)
-            let scale = min(heightScale, fittingScale)
+        let availableWidth = max(width - 24, 0)
+        if !isFullscreen {
             return TransportControlMetrics(
-                sideButtonSize: baseSideButtonSize * scale,
-                centerButtonSize: baseCenterButtonSize * scale,
-                sideIconSize: baseSideIconSize * scale,
-                centerIconSize: baseCenterIconSize * scale,
-                spacing: baseSpacing * scale
-            )
+                sideButtonSize: 44, centerButtonSize: 56, sideIconSize: 32, centerIconSize: 48,
+                spacing: min(20, max(0, (availableWidth - 44 * 4 - 56) / 4)))
         }
 
-        let heightScale = min(max(height / 260, 0.72), 0.92)
-        let scale = min(heightScale, fittingScale)
+        let heightScale = min(max(min(width, height) / 390, 0.92), 1.08)
+        let scale = min(heightScale, availableWidth / (64 * 4 + 94 + 26 * 4))
+        let side = max(44, 64 * scale)
+        let center = max(56, 94 * scale)
         return TransportControlMetrics(
-            sideButtonSize: baseSideButtonSize * scale,
-            centerButtonSize: baseCenterButtonSize * scale,
-            sideIconSize: baseSideIconSize * scale,
-            centerIconSize: baseCenterIconSize * scale,
-            spacing: baseSpacing * scale
-        )
+            sideButtonSize: side, centerButtonSize: center,
+            sideIconSize: 34 * scale, centerIconSize: 46 * scale,
+            spacing: min(26 * scale, max(0, (availableWidth - side * 4 - center) / 4)))
     }
 
-    @ViewBuilder
-    private func videoTransportControls() -> some View {
-        if isSeekActionAvailable && displayDuration > 0 {
-            HStack(spacing: 32) {
-                Button {
-                    seekToBeginning()
-                } label: {
-                    Image(systemName: "backward.end.fill")
-                        .font(.system(size: 32, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+    private func trailingTransportSlot<Icon: View>(
+        size: CGFloat, icon: @escaping (String) -> Icon
+    ) -> some View {
+        Color.clear
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+            .overlay {
+                if playerState.showsReturnToLive {
+                    let isCatchingUp = playerState.isCatchingUpToLive
+                    Menu {
+                        PlayerDVRReturnMenu.actions(playerState: playerState)
+                    } label: {
+                        icon(isCatchingUp ? "forward.fill" : "arrow.uturn.right")
+                    }
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .accessibilityLabel("ライブに戻る")
+                    .accessibilityValue(isCatchingUp ? "追いつき中" : "")
+                } else {
+                    PlayerCommercialSkipButton(playerState: playerState, icon: icon)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("先頭に戻る")
-
-                Button {
-                    seekBackward()
-                } label: {
-                    Image(systemName: "gobackward.10")
-                        .font(.system(size: 32, weight: .medium))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.leftArrow, modifiers: [])
-                .accessibilityLabel("10秒戻る")
-
-                Button {
-                    playerState.togglePlayPause()
-                } label: {
-                    Image(systemName: playerState.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 48, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.space, modifiers: [])
-                .accessibilityLabel(playerState.isPlaying ? "一時停止" : "再生")
-
-                Button {
-                    seekForward()
-                } label: {
-                    Image(systemName: "goforward.10")
-                        .font(.system(size: 32, weight: .medium))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.rightArrow, modifiers: [])
-                .accessibilityLabel("10秒進む")
-
-                Color.clear.frame(width: 32)
             }
-            .frame(maxWidth: .infinity)
-        } else {
-            Button {
-                playerState.togglePlayPause()
-            } label: {
-                Image(systemName: playerState.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 48, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-            .buttonStyle(.plain)
-            .keyboardShortcut(.space, modifiers: [])
-            .accessibilityLabel(playerState.isPlaying ? "一時停止" : "再生")
-        }
-    }
-
-    @ViewBuilder
-    private func legacyFullscreenTransportControls() -> some View {
-        if isSeekActionAvailable && displayDuration > 0 {
-            HStack(spacing: 24) {
-                Button {
-                    seekToBeginning()
-                } label: {
-                    Image(systemName: "backward.end")
-                        .font(.system(size: 32, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 62, height: 62)
-                }
-                .accessibilityLabel("先頭に戻る")
-
-                Button {
-                    seekBackward()
-                } label: {
-                    Image(systemName: "gobackward.10")
-                        .font(.system(size: 40, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 62, height: 62)
-                }
-                .accessibilityLabel("10秒戻る")
-
-                Button {
-                    playerState.togglePlayPause()
-                } label: {
-                    Image(systemName: playerState.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 56, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 84, height: 84)
-                }
-                .accessibilityLabel(playerState.isPlaying ? "一時停止" : "再生")
-
-                Button {
-                    seekForward()
-                } label: {
-                    Image(systemName: "goforward.10")
-                        .font(.system(size: 40, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 62, height: 62)
-                }
-                .accessibilityLabel("10秒進む")
-
-                Color.clear.frame(width: 62)
-            }
-        } else {
-            Button {
-                playerState.togglePlayPause()
-            } label: {
-                Image(systemName: playerState.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 56, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 84, height: 84)
-            }
-            .accessibilityLabel(playerState.isPlaying ? "一時停止" : "再生")
-        }
     }
 
     private var collapsePlayerButton: some View {
@@ -1365,22 +1340,19 @@ struct PlayerOverlayView_iOS: View {
         let miniWidth = effectiveMiniPlayerWidth(in: geo)
         let miniHeight = miniWidth * 9 / 16
         let miniSize = CGSize(width: miniWidth, height: miniHeight)
+        let isLoading = playerState.showsPlaybackLoadingIndicator
 
         ZStack {
             Color.clear
 
-            ZStack(alignment: .bottom) {
-                if playerState.player == nil {
+            ZStack {
+                if !playerState.hasActivePlaybackEngine {
                     Color.black
                 } else {
                     Color.black.opacity(0.001)
                 }
 
                 Color.black.opacity(0.001)
-
-                if playerState.showsPlaybackLoadingIndicator {
-                    playbackLoadingIndicator
-                }
 
                 if miniOverlayVisible {
                     LinearGradient(
@@ -1401,6 +1373,9 @@ struct PlayerOverlayView_iOS: View {
                                             .fontWeight(.bold)
                                             .foregroundStyle(.white)
                                             .frame(width: 44, height: 44)
+                                            .background(
+                                                MediaControlBackground.overVideo, in: Circle()
+                                            )
                                             .glassEffect(
                                                 .regular.interactive(),
                                                 in: .circle
@@ -1412,7 +1387,9 @@ struct PlayerOverlayView_iOS: View {
                                             .fontWeight(.bold)
                                             .foregroundStyle(.white)
                                             .frame(width: 44, height: 44)
-                                            .background(.black.opacity(0.35), in: Circle())
+                                            .background(
+                                                MediaControlBackground(standardOpacity: 0.35),
+                                                in: Circle())
                                     }
                                 }
                                 .buttonStyle(.plain)
@@ -1430,59 +1407,53 @@ struct PlayerOverlayView_iOS: View {
                             markMiniPlayerInteraction()
                             playerState.togglePlayPause()
                         } label: {
+                            let icon = Image(
+                                systemName: playerState.isPlaying ? "pause.fill" : "play.fill"
+                            )
+                            .foregroundStyle(.white)
+                            .opacity(isLoading ? 0 : 1)
+
                             if #available(iOS 26, *) {
                                 let buttonSize = min(max(miniWidth * 0.44, 56), 68)
-                                Image(
-                                    systemName: playerState.isPlaying ? "pause.fill" : "play.fill"
-                                )
-                                .font(.system(size: buttonSize * 0.48, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: buttonSize, height: buttonSize)
-                                .glassEffect(
-                                    .regular.interactive(), in: .circle
-                                )
-                                .contentShape(.circle)
+                                icon
+                                    .font(.system(size: buttonSize * 0.48, weight: .bold))
+                                    .frame(width: buttonSize, height: buttonSize)
+                                    .background(MediaControlBackground.overVideo, in: Circle())
+                                    .glassEffect(.regular.interactive(), in: .circle)
+                                    .contentShape(.circle)
                             } else {
-                                Image(
-                                    systemName: playerState.isPlaying ? "pause.fill" : "play.fill"
-                                )
-                                .font(.system(size: 40, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 82, height: 82)
-                                .background(.black.opacity(0.35), in: Circle())
+                                icon
+                                    .font(.system(size: 40, weight: .bold))
+                                    .frame(width: 82, height: 82)
+                                    .background(
+                                        MediaControlBackground(standardOpacity: 0.35), in: Circle())
                             }
                         }
                         .buttonStyle(.plain)
+                        .disabled(!playerState.canTogglePlayPause)
+                        .opacity(playerState.canTogglePlayPause ? 1 : 0.4)
                         .accessibilityLabel(playerState.isPlaying ? "一時停止" : "再生")
-
-                        VStack {
-                            Spacer()
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(playerState.currentPlayable?.title ?? "")
-                                    .broadcastFont(.caption, weight: .semibold)
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                if let sub = playerState.currentPlayable?.serviceName,
-                                    sub != playerState.currentPlayable?.title
-                                {
-                                    Text(sub)
-                                        .broadcastFont(.caption2)
-                                        .foregroundStyle(.white.opacity(0.85))
-                                        .lineLimit(1)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 10)
-                        }
                     }
                 }
 
-                playbackErrorOverlay(height: miniSize.height)
+                if isLoading {
+                    playbackLoadingIndicator
+                }
+
+                feedbackOverlays(
+                    height: miniSize.height, usesFullscreenLayout: false, isMiniPlayer: true)
             }
             .frame(width: miniSize.width, height: miniSize.height)
-            .animation(.easeInOut(duration: 0.18), value: playerState.showsPlaybackLoadingIndicator)
-            .clipShape(.rect(cornerRadius: 14))
+            .overlay(alignment: .bottom) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    if miniOverlayVisible { miniProgramTitle }
+                    Spacer(minLength: 0)
+                    commercialBreakNotice
+                }
+                .padding(10)
+            }
+            .animation(.easeInOut(duration: 0.18), value: isLoading)
+            .clipShape(.rect(cornerRadius: Self.miniPlayerCornerRadius))
             .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
             .position(
                 x: miniPlayerCenter.x + miniPlayerDragOffset.width,
@@ -1651,6 +1622,24 @@ struct PlayerOverlayView_iOS: View {
         }
     }
 
+    private var miniProgramTitle: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(playerState.currentPlayable?.title ?? "")
+                .broadcastFont(.caption, weight: .semibold)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            if let service = playerState.currentPlayable?.serviceName,
+                service != playerState.currentPlayable?.title
+            {
+                Text(service)
+                    .broadcastFont(.caption2)
+                    .foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(1)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
     private func centerForMiniPlayerCorner(
         _ corner: MiniPlayerCorner,
         in geo: GeometryProxy,
@@ -1750,7 +1739,7 @@ struct PlayerOverlayView_iOS: View {
     @ViewBuilder
     private func fullscreenView(geo: GeometryProxy) -> some View {
         ZStack {
-            if playerState.player == nil {
+            if !playerState.hasActivePlaybackEngine {
                 Color.black.ignoresSafeArea()
             } else {
                 Color.clear.ignoresSafeArea()
@@ -1767,32 +1756,29 @@ struct PlayerOverlayView_iOS: View {
 
             feedbackOverlays(height: geo.size.height, usesFullscreenLayout: true)
                 .ignoresSafeArea()
+                .zIndex(1)
 
-            Group {
-                Button {
-                    playerState.setVolume(playerState.volume + 10)
-                    showVolumeFeedback()
-                } label: {
-                    Color.white.frame(width: 1, height: 1)
-                }
-                .keyboardShortcut(.upArrow, modifiers: [])
-                .opacity(0.01)
-
-                Button {
-                    playerState.setVolume(playerState.volume - 10)
-                    showVolumeFeedback()
-                } label: {
-                    Color.white.frame(width: 1, height: 1)
-                }
-                .keyboardShortcut(.downArrow, modifiers: [])
-                .opacity(0.01)
-            }
-            .allowsHitTesting(true)
+            volumeShortcuts
 
             fullscreenControlsOverlay(geo: geo)
+                .environment(\.colorScheme, .dark)
+                .focused($controlsFocused)
                 .opacity(playerState.showControls ? 1 : 0)
                 .allowsHitTesting(playerState.showControls)
+                .accessibilityHidden(!playerState.showControls)
 
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if !isLandscapeBMLRemoteVisible {
+                commercialBreakNotice
+                    .padding(
+                        .bottom,
+                        max(geo.safeAreaInsets.bottom, 12) + (playerState.showControls ? 96 : 0)
+                    )
+                    .padding(
+                        .trailing,
+                        max(geo.safeAreaInsets.trailing, 12) + (playerState.showControls ? 58 : 0))
+            }
         }
         .animation(.easeInOut(duration: 0.18), value: playerState.showsPlaybackLoadingIndicator)
         #if os(macOS)
@@ -1805,7 +1791,7 @@ struct PlayerOverlayView_iOS: View {
         .gesture(
             DragGesture()
                 .onChanged { value in
-                    if value.translation.height > 0 {
+                    if !playerState.isScrubbing && value.translation.height > 0 {
                         dragOffset = value.translation.height
                         if playerState.showControls {
                             withAnimation(.easeInOut(duration: 0.1)) {
@@ -1815,7 +1801,7 @@ struct PlayerOverlayView_iOS: View {
                     }
                 }
                 .onEnded { value in
-                    if value.translation.height > 100 {
+                    if dragOffset > 0 && value.translation.height > 100 {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
                             playerState.collapse()
                         }
@@ -1832,6 +1818,9 @@ struct PlayerOverlayView_iOS: View {
         ProgressView()
             .tint(.white)
             .controlSize(.regular)
+            .shadow(color: .black.opacity(0.65), radius: 2, y: 1)
+            .padding(10)
+            .background(MediaControlBackground.overVideo, in: Circle())
             .allowsHitTesting(false)
             .accessibilityLabel("動画を読み込み中")
             .transition(.opacity)
@@ -1841,13 +1830,13 @@ struct PlayerOverlayView_iOS: View {
     private func fullscreenControlsOverlay(geo: GeometryProxy) -> some View {
         let isPortraitFullscreen = geo.size.height > geo.size.width
         let metadataBottomPadding: CGFloat =
-            isPortraitFullscreen || isSeekActionAvailable ? 4 : 24
+            isPortraitFullscreen || playerState.showsPlaybackTimeline ? 4 : 24
         ZStack {
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture { playerState.tapControls() }
 
-            Color.black.opacity(0.2)
+            controlsBackdrop
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
@@ -1862,7 +1851,7 @@ struct PlayerOverlayView_iOS: View {
 
             VStack {
                 if #available(iOS 26, *) {
-                    fullscreenGlassTopControls(geo: geo)
+                    fullscreenGlassTopControls(isPortraitFullscreen: isPortraitFullscreen)
                 } else {
                     legacyFullscreenTopControls(isPortraitFullscreen: isPortraitFullscreen)
                 }
@@ -1872,7 +1861,8 @@ struct PlayerOverlayView_iOS: View {
                 if #available(iOS 26, *) {
                     fullscreenGlassBottomMetadata(
                         horizontalPadding: 16,
-                        bottomPadding: metadataBottomPadding
+                        bottomPadding: metadataBottomPadding,
+                        showsOptionsMenu: isPortraitFullscreen
                     )
                 }
 
@@ -1886,7 +1876,7 @@ struct PlayerOverlayView_iOS: View {
     }
 
     @available(iOS 26.0, *)
-    private func fullscreenGlassTopControls(geo: GeometryProxy) -> some View {
+    private func fullscreenGlassTopControls(isPortraitFullscreen: Bool) -> some View {
         HStack(spacing: 12) {
             if showsFullscreenExitButton {
                 Button {
@@ -1896,6 +1886,7 @@ struct PlayerOverlayView_iOS: View {
                         .font(.system(size: 26, weight: .regular))
                         .foregroundStyle(.white)
                         .frame(width: 52, height: 52)
+                        .background(MediaControlBackground.overVideo, in: Circle())
                         .glassEffect(
                             .regular.interactive(), in: .circle
                         )
@@ -1910,7 +1901,7 @@ struct PlayerOverlayView_iOS: View {
             topRightControlButtons(
                 isFullscreen: true,
                 showsFullscreenToggle: false,
-                showsOptionsMenu: false
+                showsOptionsMenu: !isPortraitFullscreen
             )
         }
         .padding(.horizontal, 20)
@@ -1975,7 +1966,7 @@ struct PlayerOverlayView_iOS: View {
             {
                 Text(sub)
                     .broadcastFont(subtitleStyle)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(.white.opacity(prefersHighContrast ? 1 : 0.8))
                     .lineLimit(1)
             }
         }
@@ -1984,7 +1975,8 @@ struct PlayerOverlayView_iOS: View {
     @available(iOS 26.0, *)
     private func fullscreenGlassBottomMetadata(
         horizontalPadding: CGFloat,
-        bottomPadding: CGFloat
+        bottomPadding: CGFloat,
+        showsOptionsMenu: Bool
     ) -> some View {
         HStack(alignment: .bottom, spacing: 6) {
             fullscreenTitleBlock(
@@ -2001,7 +1993,9 @@ struct PlayerOverlayView_iOS: View {
                     orientationLockButton(usesGlass: true)
                 }
 
-                topRightOptionsMenuButton(itemSize: 52, iconSize: 22, usesGlass: true)
+                if showsOptionsMenu {
+                    topRightOptionsMenuButton(itemSize: 52, iconSize: 22, usesGlass: true)
+                }
             }
         }
         .padding(.horizontal, horizontalPadding + 4)
@@ -2018,6 +2012,7 @@ struct PlayerOverlayView_iOS: View {
                     .foregroundStyle(.white)
                     .frame(width: 52, height: 52)
                     .rotationEffect(.degrees(orientationButtonRotation))
+                    .background(MediaControlBackground.overVideo, in: Circle())
                     .glassEffect(
                         .regular.interactive(), in: .circle
                     )
@@ -2027,6 +2022,7 @@ struct PlayerOverlayView_iOS: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
+                    .background(MediaControlBackground.overVideo, in: Circle())
                     .padding(6)
                     .rotationEffect(.degrees(orientationButtonRotation))
             }
@@ -2043,67 +2039,28 @@ struct PlayerOverlayView_iOS: View {
     private func topRightControlButtons(
         isFullscreen: Bool,
         showsFullscreenToggle: Bool = true,
-        showsOptionsMenu: Bool = true,
-        separatesOptionsMenu: Bool = false
+        showsOptionsMenu: Bool = true
     )
         -> some View
     {
         if #available(iOS 26, *), isFullscreen {
-            HStack(spacing: separatesOptionsMenu && showsOptionsMenu ? 10 : 0) {
-                GlassEffectContainer(spacing: 12) {
-                    HStack(spacing: 0) {
-                        topRightControlButtonItems(
-                            isFullscreen: isFullscreen,
-                            showsFullscreenToggle: showsFullscreenToggle,
-                            showsOptionsMenu: showsOptionsMenu && !separatesOptionsMenu,
-                            itemSize: 44,
-                            iconSize: 20
-                        )
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 52)
-                    .contentShape(.capsule)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                }
-                .buttonStyle(.plain)
-
-                if separatesOptionsMenu && showsOptionsMenu {
-                    topRightOptionsMenuButton(itemSize: 52, iconSize: 20, usesGlass: true)
-                }
-            }
-        } else {
-            plainTopRightControlButtons(
-                isFullscreen: isFullscreen,
-                showsFullscreenToggle: showsFullscreenToggle,
-                showsOptionsMenu: showsOptionsMenu,
-                separatesOptionsMenu: separatesOptionsMenu
-            )
-        }
-    }
-
-    @ViewBuilder
-    private func plainTopRightControlButtons(
-        isFullscreen: Bool,
-        showsFullscreenToggle: Bool,
-        showsOptionsMenu: Bool,
-        separatesOptionsMenu: Bool
-    ) -> some View {
-        if separatesOptionsMenu && showsOptionsMenu {
-            HStack(spacing: 10) {
+            GlassEffectContainer(spacing: 12) {
                 HStack(spacing: 0) {
                     topRightControlButtonItems(
                         isFullscreen: isFullscreen,
                         showsFullscreenToggle: showsFullscreenToggle,
-                        showsOptionsMenu: false,
+                        showsOptionsMenu: showsOptionsMenu,
                         itemSize: 44,
                         iconSize: 20
                     )
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 52)
-
-                topRightOptionsMenuButton(itemSize: 52, iconSize: 20, usesGlass: false)
+                .background(MediaControlBackground.overVideo, in: Capsule())
+                .contentShape(.capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
             }
+            .buttonStyle(.plain)
         } else {
             topRightControlButtonItems(
                 isFullscreen: isFullscreen,
@@ -2160,9 +2117,8 @@ struct PlayerOverlayView_iOS: View {
                     .frame(width: itemSize, height: itemSize)
                     .contentShape(Rectangle())
             }
-            .disabled(!playerState.bmlAvailable)
             .accessibilityLabel(
-                "データ放送コントローラを表示"
+                isLandscapeBMLRemoteVisible ? "データ放送コントローラを閉じる" : "データ放送コントローラを表示"
             )
         }
 
@@ -2207,45 +2163,34 @@ struct PlayerOverlayView_iOS: View {
         .keyboardShortcut("s", modifiers: .command)
         .accessibilityLabel("キャプチャを撮影")
 
-        Button {
-            playerState.toggleRecording()
-        } label: {
-            Image(systemName: playerState.isRecording ? "record.circle.fill" : "record.circle")
-                .font(.system(size: iconSize, weight: .semibold))
-                .foregroundStyle(playerState.isRecording ? .red : .white)
-                .frame(width: itemSize, height: itemSize)
-                .contentShape(Rectangle())
-        }
-        .keyboardShortcut("r", modifiers: .command)
-        .accessibilityLabel(playerState.isRecording ? "録画を停止" : "録画を開始")
-
-        if showsOptionsMenu {
-            Menu {
-                PlayerPlaybackOptionMenuEntries(
-                    playerState: playerState,
-                    isSeekActionAvailable: isSeekActionAvailable
-                )
+        if playerState.supportsRecording {
+            Button {
+                playerState.toggleRecording()
             } label: {
-                Image(systemName: "ellipsis")
+                Image(systemName: playerState.isRecording ? "record.circle.fill" : "record.circle")
                     .font(.system(size: iconSize, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(playerState.isRecording ? .red : .white)
                     .frame(width: itemSize, height: itemSize)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("再生オプション")
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(!playerState.canToggleRecording)
+            .accessibilityLabel(playerState.isRecording ? "録画を停止" : "録画を開始")
+            .help(playerState.recordingActionHelp)
+        }
+
+        if showsOptionsMenu {
+            topRightOptionsMenuButton(itemSize: itemSize, iconSize: iconSize)
         }
     }
 
     private func topRightOptionsMenuButton(
         itemSize: CGFloat,
         iconSize: CGFloat,
-        usesGlass: Bool
+        usesGlass: Bool = false
     ) -> some View {
         Menu {
-            PlayerPlaybackOptionMenuEntries(
-                playerState: playerState,
-                isSeekActionAvailable: isSeekActionAvailable
-            )
+            PlayerPlaybackOptionMenuEntries(playerState: playerState)
         } label: {
             let icon = Image(systemName: "ellipsis")
                 .font(.system(size: iconSize, weight: .semibold))
@@ -2255,6 +2200,7 @@ struct PlayerOverlayView_iOS: View {
 
             if #available(iOS 26, *), usesGlass {
                 icon
+                    .background(MediaControlBackground.overVideo, in: Circle())
                     .glassEffect(
                         .regular.interactive(), in: .circle
                     )
@@ -2268,66 +2214,78 @@ struct PlayerOverlayView_iOS: View {
     }
 
     private func seekForward() {
-        guard isSeekActionAvailable else { return }
         jump(seconds: 10)
     }
 
     private func seekBackward() {
-        guard isSeekActionAvailable else { return }
         jump(seconds: -10)
     }
 
     private func seekToBeginning() {
         guard isSeekActionAvailable else { return }
-        playerState.seek(toTime: 0)
+        if playerState.canSeekByTime {
+            playerState.seek(toTime: 0)
+        } else {
+            playerState.seek(to: 0)
+        }
+    }
+
+    @discardableResult
+    private func beginScrubIfNeeded() -> ScrubStart {
+        if playerState.isScrubbing, let scrubStart { return scrubStart }
+        let start = ScrubStart(
+            position: Float(playerState.playbackTimelineProgress),
+            time: playerState.playbackTimelineTime,
+            duration: playerState.playbackTimelineDuration)
+        scrubStart = start
+        playerState.beginScrubbing(at: start.position)
+        return start
     }
 
     private func updateScrub(relativeX: CGFloat, availableWidth: CGFloat) {
-        guard availableWidth > 0 else { return }
-        if !playerState.isScrubbing {
-            initialScrubPosition = playerState.playbackStatus.position
-            initialScrubTime = playerState.playbackStatus.time
-            playerState.beginScrubbing(at: initialScrubPosition ?? 0)
-        }
+        guard isSeekActionAvailable, availableWidth > 0 else { return }
+        beginScrubIfNeeded()
         let newProgress = min(max(0, relativeX / availableWidth), 1)
         playerState.updateScrubbing(to: Float(newProgress))
     }
 
     private func updateScrubFromThumbDrag(translationX: CGFloat, availableWidth: CGFloat) {
-        guard availableWidth > 0 else { return }
-        let baseProgress: Float
-        if !playerState.isScrubbing {
-            baseProgress = playerState.playbackStatus.position
-            initialScrubPosition = baseProgress
-            initialScrubTime = playerState.playbackStatus.time
-        } else {
-            baseProgress =
-                initialScrubPosition
-                ?? playerState.scrubPosition
-                ?? playerState.playbackStatus.position
-        }
-        if !playerState.isScrubbing {
-            playerState.beginScrubbing(at: baseProgress)
-        }
-        let newProgress = min(max(0, CGFloat(baseProgress) + translationX / availableWidth), 1)
+        guard isSeekActionAvailable, availableWidth > 0 else { return }
+        let start = beginScrubIfNeeded()
+        let newProgress = min(max(0, CGFloat(start.position) + translationX / availableWidth), 1)
         playerState.updateScrubbing(to: Float(newProgress))
     }
 
     private func finishScrub() {
-        if playerState.isScrubbing, let scrub = playerState.scrubPosition {
-            if displayDuration > 0 {
-                playerState.seek(toTime: displayTime)
-            } else {
-                playerState.seek(to: scrub)
-            }
+        if let scrub = playerState.endScrubbing() {
+            playerState.seek(to: scrub)
         }
+        scrubStart = nil
+    }
+
+    private func cancelScrub() {
+        guard scrubStart != nil else { return }
         _ = playerState.endScrubbing()
-        initialScrubPosition = nil
-        initialScrubTime = nil
+        scrubStart = nil
     }
 
     private func seekBarOverlay(horizontalPadding: CGFloat, bottomPadding: CGFloat) -> some View {
         legacySeekBarOverlay(horizontalPadding: horizontalPadding, bottomPadding: bottomPadding)
+    }
+
+    private func seekInteractionArea(width: CGFloat, height: CGFloat) -> some View {
+        Color.clear
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { updateScrub(relativeX: $0.location.x, availableWidth: width) }
+                    .onEnded { _ in finishScrub() }
+            )
+            .onTapGesture { location in
+                updateScrub(relativeX: location.x, availableWidth: width)
+                finishScrub()
+            }
     }
 
     private func legacySeekBarOverlay(horizontalPadding: CGFloat, bottomPadding: CGFloat)
@@ -2335,14 +2293,16 @@ struct PlayerOverlayView_iOS: View {
     {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                if isSeekActionAvailable && displayDuration > 0 {
+                if playerState.showsPlaybackTimeline && displayDuration > 0 {
                     Text(
                         "\(displayTime.playerTimeString) / \(displayDuration.playerTimeString)"
                     )
                     .font(.system(size: 13, weight: .medium))
                     .monospacedDigit()
                     .foregroundStyle(.white)
-                } else if isSeekActionAvailable && displayDuration <= 0 && displayTime > 0 {
+                } else if playerState.showsPlaybackTimeline && displayDuration <= 0
+                    && displayTime > 0
+                {
                     Text(displayTime.playerTimeString)
                         .font(.system(size: 13, weight: .medium))
                         .monospacedDigit()
@@ -2350,74 +2310,58 @@ struct PlayerOverlayView_iOS: View {
                 }
                 Spacer()
                 #if os(macOS)
-                    GeometryReader { geo in
-                        let controlWidth = min(240, max(120, geo.size.width * 0.25))
-                        HStack(spacing: 10) {
-                            Button {
-                                playerState.toggleMute()
-                                showVolumeFeedback()
-                            } label: {
-                                Image(systemName: volumeIconName)
-                                    .font(.system(size: 24, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.95))
-                                    .frame(width: 34, height: 34)
-                            }
-                            .buttonStyle(.plain)
-                            .keyboardShortcut("m", modifiers: [])
+                    if playerState.supportsPlayerVolume {
+                        GeometryReader { geo in
+                            let controlWidth = min(240, max(120, geo.size.width * 0.25))
+                            HStack(spacing: 10) {
+                                Button {
+                                    playerState.toggleMute()
+                                    showVolumeFeedback()
+                                } label: {
+                                    Image(systemName: volumeIconName)
+                                        .font(.system(size: 24, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.95))
+                                        .frame(width: 34, height: 34)
+                                }
+                                .buttonStyle(.plain)
+                                .keyboardShortcut("m", modifiers: [])
 
-                            Slider(
-                                value: Binding(
-                                    get: { Double(playerState.volume) },
-                                    set: {
-                                        playerState.setVolume(Float($0))
-                                        showVolumeFeedback()
-                                    }
-                                ),
-                                in: 0...200
-                            )
-                            .tint(.white)
+                                Slider(
+                                    value: Binding(
+                                        get: { Double(playerState.volume) },
+                                        set: {
+                                            playerState.setVolume(Float($0))
+                                            showVolumeFeedback()
+                                        }
+                                    ),
+                                    in: 0...200
+                                )
+                                .tint(.white)
+                            }
+                            .frame(width: controlWidth)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                         }
-                        .frame(width: controlWidth)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .frame(height: 36)
                     }
-                    .frame(height: 36)
                 #endif
             }
             .padding(.horizontal, 16)
 
-            if isSeekActionAvailable {
+            if playerState.showsPlaybackTimeline {
                 GeometryReader { geo in
                     let trackHeight: CGFloat = 4
                     let thumbSize: CGFloat = 16
                     let interactionHeight: CGFloat = 24
                     let trackCenterY = geo.size.height / 2 + 8
                     let progress = CGFloat(displayProgress)
-                    let availableWidth = geo.size.width - horizontalPadding * 2
+                    let availableWidth = max(geo.size.width - horizontalPadding * 2, 1)
 
                     ZStack(alignment: .leading) {
-                        Rectangle()
-                            .fill(Color.clear)
-                            .frame(width: availableWidth, height: interactionHeight)
-                            .position(
-                                x: horizontalPadding + availableWidth / 2,
-                                y: trackCenterY
-                            )
-                            .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 8)
-                                    .onChanged { value in
-                                        updateScrub(
-                                            relativeX: value.location.x,
-                                            availableWidth: availableWidth
-                                        )
-                                    }
-                                    .onEnded { _ in
-                                        finishScrub()
-                                    }
-                            )
+                        seekInteractionArea(width: availableWidth, height: interactionHeight)
+                            .position(x: horizontalPadding + availableWidth / 2, y: trackCenterY)
 
                         Capsule()
-                            .fill(Color.accentColor)
+                            .fill(timelineColor)
                             .frame(
                                 width: max(0, availableWidth * progress), height: trackHeight
                             )
@@ -2437,6 +2381,7 @@ struct PlayerOverlayView_iOS: View {
                     }
                 }
                 .frame(height: 16)
+                .playbackPositionAccessibility(playerState)
             }
         }
         .padding(.bottom, bottomPadding)
@@ -2469,12 +2414,12 @@ struct PlayerOverlayView_iOS: View {
         -> some View
     {
         VStack(spacing: 10) {
-            if isSeekActionAvailable {
+            if playerState.showsPlaybackTimeline {
                 GeometryReader { geo in
                     let trackHeight: CGFloat = playerState.isScrubbing ? 10 : 5
                     let interactionHeight: CGFloat = 24
                     let progress = CGFloat(displayProgress)
-                    let availableWidth = geo.size.width - horizontalPadding * 2
+                    let availableWidth = max(geo.size.width - horizontalPadding * 2, 1)
 
                     ZStack(alignment: .leading) {
                         Capsule()
@@ -2490,60 +2435,29 @@ struct PlayerOverlayView_iOS: View {
                             )
                             .padding(.leading, horizontalPadding)
 
-                        Rectangle()
-                            .fill(Color.clear)
-                            .frame(width: availableWidth, height: interactionHeight)
+                        seekInteractionArea(width: availableWidth, height: interactionHeight)
                             .position(
-                                x: horizontalPadding + availableWidth / 2,
-                                y: geo.size.height / 2
-                            )
-                            .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 8)
-                                    .onChanged { value in
-                                        updateScrub(
-                                            relativeX: value.location.x,
-                                            availableWidth: availableWidth
-                                        )
-                                    }
-                                    .onEnded { _ in
-                                        finishScrub()
-                                    }
-                            )
+                                x: horizontalPadding + availableWidth / 2, y: geo.size.height / 2)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
-                    .animation(
-                        .spring(response: 0.2, dampingFraction: 0.75),
-                        value: playerState.isScrubbing)
                 }
                 .frame(height: 44)
+                .playbackPositionAccessibility(playerState)
             }
 
             HStack {
-                if isSeekActionAvailable && displayDuration > 0 {
+                if playerState.showsPlaybackTimeline && (displayDuration > 0 || displayTime > 0) {
                     Text(displayTime.playerTimeString)
-                        .font(.caption)
-                        .bold()
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.8))
-                    Spacer()
+                }
+                Spacer()
+                if playerState.showsPlaybackTimeline && displayDuration > 0 {
                     Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
-                        .font(.caption)
-                        .bold()
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.8))
-                } else if isSeekActionAvailable && displayTime > 0 {
-                    Text(displayTime.playerTimeString)
-                        .font(.caption)
-                        .bold()
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.8))
-                    Spacer()
-                } else {
-                    Spacer()
                 }
             }
+            .font(.caption.bold())
+            .monospacedDigit()
+            .foregroundStyle(.white)
             .padding(.horizontal, horizontalPadding)
         }
         .padding(.bottom, bottomPadding)
@@ -2556,19 +2470,10 @@ struct PlayerOverlayView_iOS: View {
     private func fullscreenGlassSeekbar(horizontalPadding: CGFloat, bottomPadding: CGFloat)
         -> some View
     {
-        if isSeekActionAvailable {
+        if playerState.showsPlaybackTimeline {
             HStack(spacing: 14) {
-                if displayDuration > 0 {
+                if displayDuration > 0 || displayTime > 0 {
                     Text(displayTime.playerTimeString)
-                        .font(.system(size: 15, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.78))
-                        .frame(width: 52, alignment: .leading)
-                } else if displayTime > 0 {
-                    Text(displayTime.playerTimeString)
-                        .font(.system(size: 15, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.78))
                         .frame(width: 52, alignment: .leading)
                 }
 
@@ -2576,14 +2481,15 @@ struct PlayerOverlayView_iOS: View {
 
                 if displayDuration > 0 {
                     Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
-                        .font(.system(size: 15, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white.opacity(0.78))
                         .frame(width: 56, alignment: .trailing)
                 }
             }
+            .font(.system(size: 15, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
             .padding(.horizontal, 18)
             .frame(height: 56)
+            .background(MediaControlBackground.overVideo, in: Capsule())
             .glassEffect(.regular.interactive(), in: .capsule)
             .padding(.horizontal, horizontalPadding)
             .padding(.bottom, bottomPadding)
@@ -2602,7 +2508,7 @@ struct PlayerOverlayView_iOS: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(.white.opacity(0.36))
+                    .fill(.white.opacity(0.25))
                     .frame(height: trackHeight)
 
                 Capsule()
@@ -2618,30 +2524,13 @@ struct PlayerOverlayView_iOS: View {
                         .allowsHitTesting(false)
                 }
 
-                Rectangle()
-                    .fill(Color.clear)
-                    .frame(width: availableWidth, height: interactionHeight)
+                seekInteractionArea(width: availableWidth, height: interactionHeight)
                     .position(x: availableWidth / 2, y: geo.size.height / 2)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 8)
-                            .onChanged { value in
-                                updateScrub(
-                                    relativeX: value.location.x,
-                                    availableWidth: availableWidth
-                                )
-                            }
-                            .onEnded { _ in
-                                finishScrub()
-                            }
-                    )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(
-                .spring(response: 0.2, dampingFraction: 0.75),
-                value: playerState.isScrubbing)
         }
         .frame(height: 30)
+        .playbackPositionAccessibility(playerState)
     }
 
     private var volumeIconName: String {
@@ -2656,28 +2545,32 @@ struct PlayerOverlayView_iOS: View {
         }
     }
 
-    private var playbackErrorBannerText: String? {
-        guard let raw = playerState.playbackErrorMessage else { return nil }
-        let message = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty else { return nil }
-        return message
+    private var commercialBreakNotice: some View {
+        PlayerCommercialBreakNoticeView(playerState: playerState)
     }
 
-    private func feedbackOverlays(height: CGFloat, usesFullscreenLayout: Bool) -> some View {
+    private var commercialBreakTrailingPadding: CGFloat {
+        showsOrientationLockButton(inFullscreenLayout: false) ? 60 : 12
+    }
+
+    private func feedbackOverlays(
+        height: CGFloat, usesFullscreenLayout: Bool, isMiniPlayer: Bool = false
+    ) -> some View {
         PlayerFeedbackOverlays(
             height: height,
             verticalSizeClass: verticalSizeClass,
             usesFullscreenPlayerLayout: usesFullscreenLayout,
+            isMiniPlayer: isMiniPlayer,
             showControls: playerState.showControls,
             isSeekFeedbackVisible: isSeekFeedbackVisible,
             seekFeedbackText: seekFeedbackText,
-            isVolumeFeedbackVisible: isVolumeFeedbackVisible,
+            isVolumeFeedbackVisible: !isMiniPlayer && isVolumeFeedbackVisible,
             volumeFeedbackText: volumeFeedbackText,
             volumeIconName: volumeIconName,
-            isCaptureFeedbackVisible: isCaptureFeedbackVisible,
+            isCaptureFeedbackVisible: !isMiniPlayer && isCaptureFeedbackVisible,
             captureFeedbackText: captureFeedbackText,
             captureFeedbackSystemImage: captureFeedbackSystemImage,
-            playbackErrorText: playbackErrorBannerText
+            playerState: playerState
         )
     }
 
@@ -2695,18 +2588,8 @@ struct PlayerOverlayView_iOS: View {
         verticalSizeClass == .compact ? 9 : 8
     }
 
-    private func seek(to seconds: Double) {
-        guard isSeekActionAvailable else { return }
-        let current = playerState.playbackStatus.time
-        let delta = seconds - current
-        let clamped = min(max(0, seconds), max(displayDuration, 0))
-        playerState.seek(toTime: clamped)
-        showSeekFeedback(for: delta)
-    }
-
     private func jump(seconds: Double) {
-        guard isSeekActionAvailable else { return }
-        playerState.skip(by: seconds)
+        guard playerState.skip(by: seconds) else { return }
         showSeekFeedback(for: seconds)
     }
 
@@ -2729,30 +2612,8 @@ struct PlayerOverlayView_iOS: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: task)
     }
 
-    @ViewBuilder
-    private func playbackErrorOverlay(height: CGFloat) -> some View {
-        if let message = playbackErrorBannerText {
-            VStack {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.yellow)
-                    Text(message)
-                        .lineLimit(2)
-                }
-                .font(feedbackOverlayFont)
-                .foregroundStyle(.white)
-                .padding(.horizontal, feedbackOverlayHorizontalPadding)
-                .padding(.vertical, feedbackOverlayVerticalPadding)
-                .background(.black.opacity(0.5), in: Capsule())
-                .padding(.top, max(24, height * 0.12))
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .allowsHitTesting(false)
-        }
-    }
-
     private func showCaptureFeedback(text: String, systemImage: String) {
+        AccessibilityNotification.Announcement(text).post()
         captureFeedbackText = text
         captureFeedbackSystemImage = systemImage
         captureFeedbackHideTask?.cancel()
@@ -2771,7 +2632,11 @@ struct PlayerOverlayView_iOS: View {
     private func showSeekFeedback(for delta: Double) {
         guard abs(delta) >= 0.5 else { return }
         let sign = delta > 0 ? "+" : "−"
-        seekFeedbackText = "\(sign)\(Int(abs(delta).rounded()))秒"
+        showSeekFeedback(text: "\(sign)\(Int(abs(delta).rounded()))秒", duration: 0.8)
+    }
+
+    private func showSeekFeedback(text: String, duration: TimeInterval) {
+        seekFeedbackText = text
         seekFeedbackHideTask?.cancel()
         withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
             isSeekFeedbackVisible = true
@@ -2782,7 +2647,7 @@ struct PlayerOverlayView_iOS: View {
             }
         }
         seekFeedbackHideTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: task)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: task)
     }
 
     private func toggleLandscapeOrientationLock() {
@@ -2897,6 +2762,7 @@ private struct PlayerFeedbackOverlays: View {
     let height: CGFloat
     let verticalSizeClass: UserInterfaceSizeClass?
     let usesFullscreenPlayerLayout: Bool
+    let isMiniPlayer: Bool
     let showControls: Bool
     let isSeekFeedbackVisible: Bool
     let seekFeedbackText: String
@@ -2906,7 +2772,7 @@ private struct PlayerFeedbackOverlays: View {
     let isCaptureFeedbackVisible: Bool
     let captureFeedbackText: String
     let captureFeedbackSystemImage: String
-    let playbackErrorText: String?
+    let playerState: PlayerState
 
     var body: some View {
         ZStack {
@@ -2923,9 +2789,10 @@ private struct PlayerFeedbackOverlays: View {
                     iconTint: captureFeedbackText == "録画開始" ? .red : .white.opacity(0.94)
                 )
             }
-            playbackErrorOverlay
+            if !isMiniPlayer {
+                PlayerPlaybackErrorView(playerState: playerState, prefersCompactLayout: true)
+            }
         }
-        .allowsHitTesting(false)
     }
 
     private var feedbackOverlayFont: Font {
@@ -2950,6 +2817,7 @@ private struct PlayerFeedbackOverlays: View {
     }
 
     private func feedbackOverlayTopPadding() -> CGFloat {
+        if isMiniPlayer { return 8 }
         if showControls {
             if usesFullscreenPlayerLayout {
                 return min(max(80, height * 0.14), 120)
@@ -2976,6 +2844,7 @@ private struct PlayerFeedbackOverlays: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .transition(feedbackOverlayTransition)
+            .allowsHitTesting(false)
         }
     }
 
@@ -2993,13 +2862,14 @@ private struct PlayerFeedbackOverlays: View {
             }
 
             Text(text)
-                .lineLimit(1)
+                .lineLimit(isMiniPlayer ? 2 : 1)
         }
         .font(feedbackOverlayFont)
         .foregroundStyle(.white)
         .padding(.horizontal, feedbackOverlayHorizontalPadding)
         .padding(.vertical, feedbackOverlayVerticalPadding)
         .frame(minHeight: verticalSizeClass == .compact ? 38 : 34)
+        .background(MediaControlBackground.overVideo, in: Capsule())
         .shadow(color: .black.opacity(0.28), radius: 4, y: 1)
 
         if #available(iOS 26, *) {
@@ -3013,29 +2883,6 @@ private struct PlayerFeedbackOverlays: View {
                         .stroke(.white.opacity(0.16), lineWidth: 1)
                 }
                 .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
-        }
-    }
-
-    @ViewBuilder
-    private var playbackErrorOverlay: some View {
-        if let playbackErrorText {
-            VStack {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.yellow)
-                    Text(playbackErrorText)
-                        .lineLimit(2)
-                }
-                .font(feedbackOverlayFont)
-                .foregroundStyle(.white)
-                .padding(.horizontal, feedbackOverlayHorizontalPadding)
-                .padding(.vertical, feedbackOverlayVerticalPadding)
-                .background(.black.opacity(0.5), in: Capsule())
-                .padding(.top, feedbackOverlayTopPadding())
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .transition(feedbackOverlayTransition)
         }
     }
 }
@@ -3142,7 +2989,6 @@ struct PlayerInfoSheet: View {
                 Image(systemName: "xmark")
                     .font(.title2)
                     .fontWeight(.bold)
-                    .foregroundStyle(.accent)
                     .frame(width: 48, height: 48)
                     .glassEffect(.regular.interactive(), in: .circle)
                     .contentShape(.circle)

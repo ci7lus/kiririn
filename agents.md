@@ -6,14 +6,13 @@ macOS/iOS 向け日本テレビ放送規格(ARIB)用 MPEG-TS プレイヤー
 
 - 言語: Swift
 - フレームワーク: SwiftUI
-- プレイヤー: カスタム VLCKit（ARIB 追加サポート）
+- プレイヤー: カスタム VLCKit（ARIB 追加サポート）, KirinoPlayer (libkirino)
 
 ## ルール
 
 - コメントはコミットを前提に記入する。コミットされるべきでないコメントは記載しない。
 - SwiftUI 向けのスキルや Swift Concurrency 向けのスキルがあれば使用する。
   - iOS 及び macOS 向けにビルドが通せる状態を維持する。
-    - `if os(iOS)` / `if os(macOS)` は UI 固有のコンポーネントにのみ使用する。
     - ビジネスロジックはプラットフォーム非依存に保つ。
   - Swift ファイルを編集した場合、編集後にビルドが通るか確認する。
     - iOS と macOS の両方に影響があるものであれば両方、片方だけであれば片方だけビルドし、実装起因で落ちたらその場で修正する。
@@ -30,14 +29,8 @@ macOS/iOS 向け日本テレビ放送規格(ARIB)用 MPEG-TS プレイヤー
         - `misc/build.scpt` 実行前後を含め、ビルド確認のために `open`, `xed`, `open -a Xcode`, `xcodebuild` などで Xcode や `.xcodeproj` / `.xcworkspace` を操作してはならない。
         - `tell application "Xcode"` を使った独自の補助操作、たとえば document 数の確認、active document の確認、build の直接実行、window/document/workspace の open/close/activate、run destination の確認や変更を行ってはならない。
         - `misc/build.scpt` が失敗した場合も、勝手に前提条件を補う補助コマンドを打たず、失敗内容をそのまま報告する。追加操作が必要なら必ずユーザーに確認する。
-- 強制アンラップより `guard let` を優先する。
-- View の body はシンプルに保ち、複雑なロジックは ViewModel または Coordinator に移す。
-- 作業の終了後、ソースコードに変更があれば以下の作業を行う。
-  - 変更をレビューし、不適切なものがあれば修正する。
-  - 変更を表したコミットメッセージを日本語で考え、出力する。
-    - フォーマットは `chore/feat: XXX` 形式
 - UI に表示するメッセージにおいて、ascii と非 ascii の間に半角アキを入れない。
-- Computer Use で kiririn.app を触る時、`/Applications/kiririn.app` を見ない。
+- Computer Use で kiririn.app を触る時、指示がないかぎり `/Applications/kiririn.app` を見ない。
 
 ## 禁止事項
 

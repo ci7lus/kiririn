@@ -252,21 +252,25 @@ nonisolated struct PlayableProgramOverride: Codable, Sendable, Equatable, Hashab
 nonisolated struct PlayableServiceOverride: Codable, Sendable, Equatable, Hashable {
     var serviceId: Int?
     var networkId: Int?
+    var transportStreamId: Int?
     var name: String?
 
     init(
         serviceId: Int? = nil,
         networkId: Int? = nil,
+        transportStreamId: Int? = nil,
         name: String? = nil
     ) {
         self.serviceId = serviceId
         self.networkId = networkId
+        self.transportStreamId = transportStreamId
         self.name = name
     }
 
     init(service: TVService) {
         self.serviceId = service.serviceId
         self.networkId = service.networkId
+        self.transportStreamId = service.transportStreamId
         self.name = service.name
     }
 
@@ -276,7 +280,7 @@ nonisolated struct PlayableServiceOverride: Codable, Sendable, Equatable, Hashab
             providerIdentifier: base.providerIdentifier,
             serviceId: serviceId ?? base.serviceId,
             networkId: networkId ?? base.networkId,
-            transportStreamId: base.transportStreamId,
+            transportStreamId: transportStreamId ?? base.transportStreamId,
             name: name ?? base.name,
             type: base.type,
             remoteControlKeyId: base.remoteControlKeyId,
@@ -295,7 +299,7 @@ nonisolated struct PlayableServiceOverride: Codable, Sendable, Equatable, Hashab
             providerIdentifier: nil,
             serviceId: serviceId,
             networkId: networkId,
-            transportStreamId: nil,
+            transportStreamId: transportStreamId,
             name: name ?? "不明",
             type: .digitalTelevision,
             remoteControlKeyId: nil,

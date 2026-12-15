@@ -1,9 +1,7 @@
 import Foundation
 import Testing
 
-#if !PLAYABLE_MODEL_STANDALONE
-    @testable import kiririn
-#endif
+@testable import kiririn
 
 @Suite struct PlayableProgramPresentationTests {
     @Test func bootstrapUsesCachedProgram() {

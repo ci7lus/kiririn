@@ -25,48 +25,32 @@ struct CaptionHistoryView: View {
         .navigationTitle("")
     }
 
-    @ViewBuilder
     private func captionRow(_ item: CaptionHistoryItem) -> some View {
-        if let broadcastTime = item.broadcastTime {
-            HStack(alignment: .center, spacing: 12) {
-                Text(formattedBroadcastTime(broadcastTime))
+        let time =
+            item.broadcastTime.map { Self.broadcastTimeFormatter.string(from: $0) }
+            ?? item.time.playerTimeString
+        let canSeek = playerState.canSeekCaption(item)
+
+        return HStack(alignment: .center, spacing: 12) {
+            Button {
+                playerState.seekCaption(item)
+            } label: {
+                Text(time)
                     .font(.body.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(canSeek ? Color.accentText : .secondary)
                     .frame(minWidth: 52, alignment: .leading)
-
-                Text(item.text)
-                    .broadcastFont()
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
             }
-            .padding(.vertical, 2)
-        } else {
-            HStack(alignment: .center, spacing: 12) {
-                Button {
-                    playerState.seek(to: item.position)
-                } label: {
-                    Text(item.time.playerTimeString)
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(Color.accentColor)
-                        .frame(minWidth: 52, alignment: .leading)
-                }
-                .buttonStyle(.plain)
+            .buttonStyle(.plain)
+            .disabled(!canSeek)
 
-                Text(item.text)
-                    .broadcastFont()
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-            }
-            .padding(.vertical, 2)
+            Text(item.text)
+                .broadcastFont()
+                .foregroundStyle(.primary)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
         }
-    }
-
-    private func formattedBroadcastTime(_ date: Date) -> String {
-        Self.broadcastTimeFormatter.string(from: date)
+        .padding(.vertical, 2)
     }
 
     private static let broadcastTimeFormatter: DateFormatter = {

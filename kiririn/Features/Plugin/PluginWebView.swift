@@ -329,7 +329,7 @@ struct PluginWebView: PluginWebViewRepresentable {
             let session = state.dataBroadcastSession
         else { return (fullRect, fullRect) }
 
-        let bounds = session.webView.bounds
+        let bounds = session.displayBounds
         return (
             normalizedDisplayRect(session.stageRect, in: bounds) ?? fullRect,
             normalizedDisplayRect(session.videoRect, in: bounds) ?? fullRect

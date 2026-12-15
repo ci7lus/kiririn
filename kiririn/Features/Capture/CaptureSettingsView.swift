@@ -46,6 +46,26 @@ struct CaptureSettingsView: View {
                     Toggle("iCloudバックアップに含める", isOn: $captureService.shouldIncludeIniCloudBackup)
                 #endif
                 Toggle("キャプチャをクリップボードにコピーする", isOn: $captureService.shouldCopyCaptureToClipboard)
+                Group {
+                    Picker(
+                        CaptureHDRImageFormat.pickerLabel,
+                        selection: $captureService.imageSettings.hdrFormat
+                    ) {
+                        ForEach(CaptureHDRImageFormat.allCases, id: \.self) { format in
+                            Text(format.localizedName).tag(format)
+                        }
+                    }
+                    Picker(
+                        CaptureSDRImageFormat.pickerLabel,
+                        selection: $captureService.imageSettings.sdrFormat
+                    ) {
+                        ForEach(CaptureSDRImageFormat.allCases, id: \.self) { format in
+                            Text(format.localizedName).tag(format)
+                        }
+                    }
+                    Toggle("キャプチャに字幕を合成する", isOn: $captureService.shouldCompositeCaptions)
+                }
+                .disabled(appModel.playbackEngine != .kirino)
                 Toggle("キャプチャにデータ放送領域を合成する", isOn: $captureService.shouldCompositeDataBroadcast)
                 Toggle("キャプチャにプラグイン領域を合成する", isOn: $captureService.shouldCompositePluginOverlay)
 

@@ -102,6 +102,12 @@ struct SettingsView: View {
 
             Section {
                 NavigationLink {
+                    PlayerSettingsView(appModel: appModel)
+                } label: {
+                    Label("プレイヤー設定", systemImage: "play.rectangle")
+                }
+
+                NavigationLink {
                     ServerSettingsView(
                         configStore: configStore,
                         manager: manager
@@ -124,7 +130,7 @@ struct SettingsView: View {
                 }
 
                 NavigationLink {
-                    DataBroadcastSettingsView()
+                    DataBroadcastSettingsView(appModel: appModel)
                 } label: {
                     Label {
                         Text("データ放送設定")

@@ -10,6 +10,7 @@
 		CE171EEE2F61AE4D008DEA05 /* OrderedCollections in Frameworks */ = {isa = PBXBuildFile; productRef = CE171EED2F61AE4D008DEA05 /* OrderedCollections */; };
 		CE21E9412FF10C020007B5F6 /* PronamaAssets in Frameworks */ = {isa = PBXBuildFile; productRef = CE21E9402FF10C020007B5F6 /* PronamaAssets */; };
 		CE3FA1922FDC21880049EEA5 /* HotKey in Frameworks */ = {isa = PBXBuildFile; platformFilters = (macos, ); productRef = CE3FA1912FDC21880049EEA5 /* HotKey */; };
+		CE428BC5307B9BE100D4DF16 /* KirinoPlayer in Frameworks */ = {isa = PBXBuildFile; productRef = CE428BC4307B9BE100D4DF16 /* KirinoPlayer */; };
 		CE4442812FB87FAD0092C2BF /* VLCKit in Frameworks */ = {isa = PBXBuildFile; productRef = CE4442802FB87FAD0092C2BF /* VLCKit */; };
 		CE44428E2FB8B9050092C2BF /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = CE44428D2FB8B9050092C2BF /* Sentry */; };
 		CE47B1A72F4DC5AA00680B2E /* Logging in Frameworks */ = {isa = PBXBuildFile; productRef = CE47B1A62F4DC5AA00680B2E /* Logging */; };
@@ -77,9 +78,11 @@
 				Features/Capture/macOS/ShortcutRecorderView.swift = (macos, );
 				Features/Player/DataBroadcast/BMLKeyMonitor.swift = (macos, );
 				Features/Player/PlayerOverlayView.swift = (ios, );
+				Features/Player/iOS/PlatformPlaybackAudioSession.swift = (ios, );
 				Features/Player/macOS/BMLRemotePanelController.swift = (macos, );
 				Features/Player/macOS/DetachedPlayerOverlayView.swift = (macos, );
 				Features/Player/macOS/GeometrySafeVLCVideoView.swift = (macos, );
+				Features/Player/macOS/PlatformPlaybackAudioSession.swift = (macos, );
 				Features/Player/macOS/PlayerWindowView.swift = (macos, );
 				Features/Plugin/iOS/PluginEditableList.swift = (ios, );
 				Features/Plugin/macOS/PluginSelectionList.swift = (macos, );
@@ -125,6 +128,7 @@
 				CEA7615E2FDC6B1C00C55CC4 /* ARIBStandardKit in Frameworks */,
 				CE21E9412FF10C020007B5F6 /* PronamaAssets in Frameworks */,
 				CE47B1A72F4DC5AA00680B2E /* Logging in Frameworks */,
+				CE428BC5307B9BE100D4DF16 /* KirinoPlayer in Frameworks */,
 				CE3FA1922FDC21880049EEA5 /* HotKey in Frameworks */,
 				CE44428E2FB8B9050092C2BF /* Sentry in Frameworks */,
 				CEA761572FDC65F200C55CC4 /* ApkSignatureVerifierKit in Frameworks */,
@@ -207,6 +211,7 @@
 				CEA7615D2FDC6B1C00C55CC4 /* ARIBStandardKit */,
 				CE6B51C62FDDAD7A00873F35 /* KppxKit */,
 				CE21E9402FF10C020007B5F6 /* PronamaAssets */,
+				CE428BC4307B9BE100D4DF16 /* KirinoPlayer */,
 			);
 			productName = kiririn;
 			productReference = 105FC57A2E9EAD3100EA8BCF /* kiririn.app */;
@@ -305,6 +310,7 @@
 				CEA761552FDC65F200C55CC4 /* XCLocalSwiftPackageReference "Packages/ApkSignatureVerifierKit" */,
 				CEA7615C2FDC6B1C00C55CC4 /* XCLocalSwiftPackageReference "Packages/ARIBStandardKit" */,
 				CE6B51C52FDDAD7A00873F35 /* XCLocalSwiftPackageReference "Packages/KppxKit" */,
+				CE428BC3307B9BE100D4DF16 /* XCRemoteSwiftPackageReference "libkirino" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 105FC57B2E9EAD3100EA8BCF /* Products */;
@@ -462,6 +468,7 @@
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -528,6 +535,7 @@
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -576,7 +584,6 @@
 				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readwrite;
-				EXCLUDED_ARCHS = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = kiririn/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = kiririn;
@@ -599,8 +606,8 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.4;
-				MARKETING_VERSION = 0.4.2;
-				"MARKETING_VERSION[sdk=iphoneos*]" = 0.4.2;
+				MARKETING_VERSION = 0.5.0;
+				"MARKETING_VERSION[sdk=iphoneos*]" = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -653,7 +660,6 @@
 				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				ENABLE_USER_SELECTED_FILES = readwrite;
-				EXCLUDED_ARCHS = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = kiririn/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = kiririn;
@@ -676,8 +682,8 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.4;
-				MARKETING_VERSION = 0.4.2;
-				"MARKETING_VERSION[sdk=iphoneos*]" = 0.4.2;
+				MARKETING_VERSION = 0.5.0;
+				"MARKETING_VERSION[sdk=iphoneos*]" = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -892,6 +898,14 @@
 				revision = a3cf605d7a96f6ff50e04fcb6dea6e2613cfcbe4;
 			};
 		};
+		CE428BC3307B9BE100D4DF16 /* XCRemoteSwiftPackageReference "libkirino" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ci7lus/libkirino.git";
+			requirement = {
+				kind = exactVersion;
+				version = 0.1.1;
+			};
+		};
 		CE44428C2FB8B9050092C2BF /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/getsentry/sentry-cocoa.git";
@@ -949,6 +963,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = CE3FA1902FDC21880049EEA5 /* XCRemoteSwiftPackageReference "HotKey" */;
 			productName = HotKey;
+		};
+		CE428BC4307B9BE100D4DF16 /* KirinoPlayer */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CE428BC3307B9BE100D4DF16 /* XCRemoteSwiftPackageReference "libkirino" */;
+			productName = KirinoPlayer;
 		};
 		CE4442802FB87FAD0092C2BF /* VLCKit */ = {
 			isa = XCSwiftPackageProductDependency;

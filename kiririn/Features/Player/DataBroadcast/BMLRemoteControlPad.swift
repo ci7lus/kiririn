@@ -10,6 +10,7 @@ struct BMLRemoteControlPad: View {
 
     let layout: Layout
     let availability: BMLRemoteControlAvailability
+    var dataButtonStatusText: String?
     var showsDataButton = true
     var verticalSpacing: CGFloat?
     let onPress: (ARIBRemoteKey) -> Void
@@ -23,13 +24,15 @@ struct BMLRemoteControlPad: View {
         }
     }
 
-    private var buttonFontSize: CGFloat {
-        switch layout {
-        case .panel:
-            12
-        case .touch:
-            16
-        }
+    #if os(macOS)
+        @AppStorage(AppModel.playerCharacterShortcutsKey, store: AppEnvironment.defaults)
+        private var characterShortcutsEnabled = true
+    #else
+        private let characterShortcutsEnabled = false
+    #endif
+
+    private var buttonFont: Font {
+        layout == .touch ? .callout : .system(size: 12)
     }
 
     private var directionalButtonWidth: CGFloat? {
@@ -62,13 +65,14 @@ struct BMLRemoteControlPad: View {
     private var dataButtonRow: some View {
         HStack(spacing: 8) {
             if showsDataButton {
-                remoteKey(.data, help: "d") {
+                remoteKey(.data, help: characterShortcutsEnabled ? "d" : nil) {
                     HStack(spacing: 4) {
                         Text("d").italic().bold()
-                        Text("ボタン")
+                        Text(dataButtonStatusText ?? "ボタン")
                     }
                 }
                 .accessibilityLabel("dボタン")
+                .accessibilityValue(dataButtonStatusText ?? "")
             }
 
             remoteKey(.back, help: "Delete / Esc") {
@@ -128,17 +132,20 @@ struct BMLRemoteControlPad: View {
             onPress(key)
         } label: {
             Text(label)
-                .font(.system(size: buttonFontSize, weight: .bold))
-                .foregroundStyle(.white)
+                .font(buttonFont.bold())
+                .foregroundStyle(.black)
                 .frame(maxWidth: .infinity)
-                .frame(height: buttonHeight)
-                .background(color.opacity(0.75), in: RoundedRectangle(cornerRadius: cornerRadius))
+                .frame(minHeight: buttonHeight)
+                .background(
+                    color.mix(with: .white, by: 0.15),
+                    in: RoundedRectangle(cornerRadius: cornerRadius)
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!availability.isEnabled(key))
         .opacity(availability.isEnabled(key) ? 1 : 0.35)
-        .help(help)
+        .help(characterShortcutsEnabled ? help : "")
         .accessibilityLabel(label)
     }
 
@@ -159,7 +166,7 @@ struct BMLRemoteControlPad: View {
         if let key = ARIBRemoteKey.digit(number) {
             remoteKey(
                 key,
-                help: number <= 9 ? "\(number)" : nil
+                help: characterShortcutsEnabled && number <= 9 ? "\(number)" : nil
             ) {
                 Text("\(number)")
             }
@@ -174,13 +181,14 @@ struct BMLRemoteControlPad: View {
         @ViewBuilder label: () -> some View
     ) -> some View {
         let isEnabled = availability.isEnabled(key)
+        let showsStatus = key == .data && dataButtonStatusText != nil
         return Button {
             onPress(key)
         } label: {
             label()
-                .font(.system(size: buttonFontSize, weight: .semibold))
+                .font(buttonFont.weight(.semibold))
                 .frame(maxWidth: .infinity)
-                .frame(height: buttonHeight)
+                .frame(minHeight: buttonHeight)
                 .background(
                     Color.primary.opacity(layout == .touch ? 0.08 : 0.1),
                     in: RoundedRectangle(cornerRadius: cornerRadius)
@@ -195,7 +203,7 @@ struct BMLRemoteControlPad: View {
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.35)
+        .opacity(isEnabled || showsStatus ? 1 : 0.35)
         .help(help.map { "キー: \($0)" } ?? "")
     }
 }

@@ -101,8 +101,12 @@
 
         private func programRow(_ row: PlayerProgramSchedule.Row) -> some View {
             VStack(alignment: .leading, spacing: 4) {
+                if row.state == .current {
+                    Text("放送中")
+                        .font(.caption.bold())
+                }
                 Text(row.program.name.isEmpty ? "番組情報がありません" : row.program.name)
-                    .broadcastFont(.headline, weight: .semibold)
+                    .broadcastFont(.headline, weight: row.state == .previous ? .regular : .semibold)
                 if let description = row.program.desc, !description.isEmpty {
                     Text(description)
                         .broadcastFont(.caption)
@@ -115,7 +119,6 @@
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 2)
-            .opacity(row.state == .previous ? 0.5 : 1)
             .contentShape(Rectangle())
         }
 

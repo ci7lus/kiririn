@@ -2,6 +2,7 @@ import Foundation
 
 enum DataBroadcastSettings {
     static let enabledKey = "dataBroadcast.enabled"
+    static let enabledDefault = false
     static let postalCodeKey = "dataBroadcast.receiverInfo.postalCode"
     static let internetAccessKey = "dataBroadcast.internetAccess"
     static let receivingIndicatorKey = "dataBroadcast.receivingIndicator"
@@ -10,6 +11,10 @@ enum DataBroadcastSettings {
     /// web-bmlが郵便番号NVRAMに使うlocalStorageキー
     /// (web/bml/src/index.tsのpostalCodeStorageKeyと一致させること)。
     static let postalCodeStorageKey = "nvram_prefix=receiverinfo%2Fzipcode"
+
+    static func isEnabled(in defaults: UserDefaults = AppEnvironment.defaults) -> Bool {
+        defaults.object(forKey: enabledKey) as? Bool ?? enabledDefault
+    }
 
     /// 通信コンテンツ(データ放送のインターネット接続機能)を許可するか。
     /// コンテンツが放送局などの外部サーバーへHTTP接続するためデフォルトOFF。

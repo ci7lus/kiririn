@@ -8,6 +8,9 @@ import {
 import { AribKeyCode } from "../../web-bml/client/content";
 import { ComponentPMT, ResponseMessage } from "../../web-bml/server/ws_api";
 import { postToNative, log } from "./bridge";
+import { installBMLNVRAM, nvramPrefix } from "./bml-nvram";
+import { HybridcastBMLStartup } from "./hybridcast-bml-startup";
+import { advanceHybridcastDocument, setHybridcastAvailability } from "./hybridcast-bridge";
 import { createIP } from "./ip";
 import { MahironAdapter } from "./mahiron";
 import { NativeToWebMessage } from "./types";
@@ -23,7 +26,6 @@ const stage = document.getElementById("stage")!;
 // `videochanged` event). Real video is rendered natively by VLC outside this
 // WKWebView; this exists purely to satisfy BMLBrowserOptions.
 const mediaElement = document.createElement("div");
-const nvramPrefix = "nvram_";
 const postalCodeStorageKey = nvramPrefix + "prefix=receiverinfo%2Fzipcode";
 
 // kiririn-bmlスキームのオリジンではWebKitがlocalStorageをディスクへ永続化
@@ -152,6 +154,7 @@ function emitToBrowser(message: ResponseMessage): void {
         lastPMTComponents = message.components;
     }
     bmlBrowser.emitMessage(message);
+    hybridcastStartup?.receive(message);
 }
 
 const bmlBrowser = new BMLBrowser({
@@ -197,15 +200,11 @@ const bmlBrowser = new BMLBrowser({
         // Content.loadDocument()は最後に(loading=false)で、
         // launchDocument()は遷移開始時に(loading=true)でこれを呼ぶ。
         // web-bmlが公開している中でこれだけが「文書のスクリプトが評価され
-        // onloadも走り終わった」ことを示すので、保留中のdボタンを渡す
-        // タイミングとして使う。
-        setUrl(name: string, loading: boolean) {
-            console.info(`[kiririn-bml] setUrl: ${name} loading=${loading}`);
-            cancelDocumentReadyFallback();
+        // onloadも走り終わった」ことを示す。
+        setUrl(_name: string, loading: boolean) {
+            if (loading) advanceHybridcastDocument();
             isDocumentReady = !loading;
-            if (!loading) {
-                applyPresentationRequest("setUrl");
-            }
+            postToNative({ type: "documentReady", value: isDocumentReady });
         },
         // 実機でいう画面下の「データ取得中...」表示 - ネイティブ側でバッジ表示する
         setReceivingStatus(receiving: boolean) {
@@ -229,6 +228,30 @@ const bmlBrowser = new BMLBrowser({
     },
 });
 
+const resources = bmlBrowser.content.bmlDocument.resources;
+installBMLNVRAM(bmlBrowser.nvram, resources, bmlBrowser.broadcasterDatabase);
+window.kiririnBMLConfig?.greg?.forEach((value, index) => bmlBrowser.browserAPI.setGreg(index, value));
+
+const initialTarget = window.kiririnBMLConfig?.startup;
+const hybridcastStartup = initialTarget ? new HybridcastBMLStartup(
+    initialTarget,
+    () => resources.startupComponentId,
+    path => bmlBrowser.content.launchDocument(path),
+    succeeded => {
+        window.clearTimeout(startupDeadline);
+        postToNative({ type: "hybridcastBMLStartup", value: succeeded });
+    },
+    path => resources.fetchLockedResource(path) != null,
+) : undefined;
+const startupDeadline = hybridcastStartup && window.setTimeout(() => hybridcastStartup.fail(), 15_000);
+
+// An exit without a replacement document never calls indicator.setUrl.
+const exitBMLDocument = bmlBrowser.content.exitDocument.bind(bmlBrowser.content);
+bmlBrowser.content.exitDocument = () => {
+    advanceHybridcastDocument();
+    return exitBMLDocument();
+};
+
 let adapter = new MahironAdapter(emitToBrowser);
 
 function applyStageScale(width: number, height: number): void {
@@ -246,15 +269,6 @@ let lastResolution: { width: number; height: number } | null = null;
 // "load"イベントはloadDocument()の途中(スクリプト評価前)に飛んでくるので、
 // dボタンを渡してよいかの判断にはそちらを使えない - indicator.setUrlを参照。
 let isDocumentReady = false;
-let documentReadyFallbackTimer: number | undefined;
-// dボタン押下を保留しているか。選局直後は起動文書がまだ届いていないので、
-// 提示できるようになるまでここで持っておいて、届いたら渡す。
-let hasPendingDataButton = false;
-// loadDocument()がスクリプト内のlaunchDocument等で途中returnするとsetUrl
-// (loading=false)が来ないので、loadから一定時間で提示済みとみなす保険。
-// 通常はモジュールがキャッシュ済みで即座にsetUrl(false)が来るため、これが
-// 効くのは異常系だけ - 早すぎるとスクリプト評価前に渡してしまうので長め。
-const documentReadyFallbackMs = 3000;
 
 function reapplyStageScale(): void {
     if (lastResolution != null) {
@@ -292,13 +306,12 @@ function postLayoutRects(): void {
 }
 
 bmlBrowser.addEventListener("load", (evt) => {
+    const config = window.kiririnBMLConfig;
+    if (config && hybridcastStartup?.didLoad(resources.activeDocument)) {
+        config.startup = null;
+    }
     lastResolution = evt.detail.resolution;
     applyStageScale(evt.detail.resolution.width, evt.detail.resolution.height);
-    console.info(
-        `[kiririn-bml] load: resolution=${evt.detail.resolution.width}x${evt.detail.resolution.height}` +
-            ` profile=${evt.detail.profile} inner=${window.innerWidth}x${window.innerHeight}` +
-            ` transform=${stage.style.transform}`,
-    );
     // The transform for this document was just (re)applied; re-measure the
     // video plane so any videochanged fired mid-load (pre-transform) is
     // corrected, and documents without a video object clear the stale rect.
@@ -313,23 +326,18 @@ bmlBrowser.addEventListener("load", (evt) => {
     // (arib-scriptの評価前・onloadの前)で発火するため、DataButtonPressedの
     // onoccurが未定義の関数を指してしまい押下が握り潰される
     // (STD-B24 第二分冊(2/2) 第二編 付属1 5.1.3: onloadが実行されるまで
-    // イベントは実行されない)。保留分はindicator.setUrl(loading=false)から
-    // 渡す。
+    // イベントは実行されない)。indicator.setUrl(loading=false)まで入力を止める。
     isDocumentReady = false;
-    armDocumentReadyFallback();
+    postToNative({ type: "documentReady", value: false });
     synchronizePresentationAfterLayout();
 });
 
 bmlBrowser.addEventListener("videochanged", (evt) => {
     const rect = evt.detail.boundingRect;
-    console.info(
-        `[kiririn-bml] videochanged: ${rect.x},${rect.y} ${rect.width}x${rect.height}`,
-    );
     postLayoutRects();
 });
 
 bmlBrowser.addEventListener("invisible", (evt) => {
-    console.info(`[kiririn-bml] invisible: ${evt.detail}`);
     postToNative({ type: "invisible", value: evt.detail });
 });
 
@@ -357,62 +365,26 @@ function synchronizePresentationAfterLayout(): void {
     });
 }
 
-function cancelDocumentReadyFallback(): void {
-    if (documentReadyFallbackTimer != null) {
-        window.clearTimeout(documentReadyFallbackTimer);
-        documentReadyFallbackTimer = undefined;
+function pressDataButton(): boolean {
+    if (
+        !isDocumentReady || lastReceivingStatus === true || networkingGet || networkingPost ||
+        bmlBrowser.content.invisible == null
+    ) {
+        return false;
     }
-}
-
-function armDocumentReadyFallback(): void {
-    cancelDocumentReadyFallback();
-    documentReadyFallbackTimer = window.setTimeout(() => {
-        documentReadyFallbackTimer = undefined;
-        if (isDocumentReady) {
-            return;
-        }
-        log("warn", "BML document readiness fell back to a timer");
-        isDocumentReady = true;
-        applyPresentationRequest("readyFallback");
-    }, documentReadyFallbackMs);
-}
-
-/// dボタン押下をコンテンツへ渡す。TR-B14 第三編 2.1.10.4 / 5.3.1により、
-/// BMLエンジン起動後の押下はすべてコンテンツへ渡し、出す/消すはコンテンツの
-/// 責務。受信機側が提示状態と突き合わせて握り潰してはいけない - NTVのように
-/// 「invisible=falseだが何も描かない待機文書」を挟むコンテンツでは、
-/// invisibleを見て判断すると押下が無駄になる (実測: 待機文書tvdata.bmlは
-/// invisible=falseで映像フル表示、実体は押下で遷移する/60/配下の文書)。
-///
-/// 渡すのは文書が提示され終わってから (indicator.setUrl(loading=false))。
-/// web-bmlの"load"はloadDocument()の途中でarib-script評価前なので、そこで
-/// 渡すとDataButtonPressedのonoccurが未定義の関数を指して握り潰される。
-function applyPresentationRequest(source: string): void {
-    if (!hasPendingDataButton) {
-        return;
-    }
-    console.info(
-        `[kiririn-bml] applyPresentationRequest(${source}): ready=${isDocumentReady}` +
-            ` invisible=${bmlBrowser.content.invisible}`,
-    );
-    if (!isDocumentReady || bmlBrowser.content.invisible == null) {
-        // 起動文書がまだ提示されていない。setUrl(loading=false)か保険タイマ
-        // から呼び直される。
-        return;
-    }
-    // ワンショット。保留したまま文書遷移をまたぐと遷移先の提示完了でもう一度
-    // 渡してしまう (実測で二重送出を確認済み)。
-    hasPendingDataButton = false;
-    console.info(`[kiririn-bml] delivering DataButton (${source})`);
     bmlBrowser.content.processKeyDown(AribKeyCode.DataButton);
     bmlBrowser.content.processKeyUp(AribKeyCode.DataButton);
     synchronizePresentationAfterLayout();
+    return true;
 }
 
 window.kiririnBML = {
     onNativeMessage(raw: unknown) {
         const message = raw as NativeToWebMessage;
         switch (message.type) {
+            case "broadcast":
+                emitToBrowser(message.message);
+                break;
             case "init":
                 if (message.postalCode == null) {
                     localStorage.removeItem(postalCodeStorageKey);
@@ -420,7 +392,7 @@ window.kiririnBML = {
                     localStorage.setItem(postalCodeStorageKey, window.btoa(message.postalCode));
                 }
                 if (message.programInfo != null) {
-                    bmlBrowser.emitMessage(message.programInfo);
+                    emitToBrowser(message.programInfo);
                 }
                 break;
             case "sse":
@@ -436,7 +408,7 @@ window.kiririnBML = {
                 });
                 break;
             case "programInfo":
-                bmlBrowser.emitMessage(message.programInfo);
+                if (message.programInfo != null) emitToBrowser(message.programInfo);
                 break;
             case "key": {
                 const code = message.aribKeyCode as AribKeyCode;
@@ -453,9 +425,7 @@ window.kiririnBML = {
                         log("warn", `BML audio resume failed: ${String(error)}`);
                     });
                 }
-                hasPendingDataButton = true;
-                applyPresentationRequest("dataButton");
-                break;
+                return pressDataButton();
             }
             case "audioOutput":
                 audioGain.gain.value = message.muted ? 0 : message.volume / 100;
@@ -466,12 +436,16 @@ window.kiririnBML = {
             case "inputCancel":
                 inputApplication.dismiss(message.requestId);
                 break;
+            case "hybridcastAvailability":
+                setHybridcastAvailability(message.enabled === true);
+                break;
             case "reset":
+                hybridcastStartup?.fail();
+                advanceHybridcastDocument();
                 lastPMTComponents = null;
                 adapter = new MahironAdapter(emitToBrowser);
                 isDocumentReady = false;
-                hasPendingDataButton = false;
-                cancelDocumentReadyFallback();
+                postToNative({ type: "documentReady", value: false });
                 break;
             default:
                 log("warn", `unhandled native message: ${JSON.stringify(message)}`);
@@ -479,8 +453,4 @@ window.kiririnBML = {
     },
 };
 
-console.info(
-    "[kiririn-bml] adapter initialized; native bridge:",
-    window.webkit?.messageHandlers?.bml != null ? "connected" : "MISSING",
-);
 postToNative({ type: "ready" });

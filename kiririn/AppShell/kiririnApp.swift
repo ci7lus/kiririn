@@ -141,7 +141,13 @@ extension Notification.Name {
             for state in appModel.activePlayerStates {
                 state.close()
             }
-            return .terminateNow
+            let saves = PendingRecordingSaves.shared
+            guard !saves.isEmpty else { return .terminateNow }
+            Task {
+                await saves.waitForAll()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
         }
     }
 #endif
@@ -196,6 +202,7 @@ struct KiririnApp: App {
 
                 DocumentGroup(viewing: KiririnMediaDocument.self) { file in
                     DocumentPlaybackView(fileURL: file.fileURL)
+                        .playerTheme()
                 }
                 .windowStyle(.titleBar)
                 .defaultSize(width: 1280, height: 720)
@@ -203,6 +210,7 @@ struct KiririnApp: App {
                 WindowGroup("プレイヤー", id: AppWindowID.player.rawValue, for: Playable.self) {
                     $playable in
                     PlayerWindowView_macOS(initialPlayable: playable)
+                        .playerTheme()
                 }
                 .defaultSize(width: 1280, height: 720)
                 .windowStyle(.titleBar)
@@ -216,6 +224,7 @@ struct KiririnApp: App {
                     $pluginID in
                     if let pluginID {
                         PluginWindowView_macOS(pluginID: pluginID)
+                            .playerTheme()
                     }
                 }
                 .defaultSize(width: 960, height: 640)
@@ -223,11 +232,19 @@ struct KiririnApp: App {
 
                 Window("字幕履歴", id: AppWindowID.caption.rawValue) {
                     CaptionWindowView_macOS()
+                        .playerTheme()
                 }
                 .defaultSize(width: 400, height: 600)
 
                 Window("番組情報", id: AppWindowID.programInfo.rawValue) {
                     ProgramInfoWindowView_macOS()
+                        .playerTheme()
+                }
+                .defaultSize(width: 480, height: 560)
+
+                Window(MediaInfoWindowView_macOS.title, id: AppWindowID.mediaInfo.rawValue) {
+                    MediaInfoWindowView_macOS()
+                        .playerTheme()
                 }
                 .defaultSize(width: 480, height: 560)
             }
@@ -322,6 +339,15 @@ private struct AppCommands: Commands {
                     openWindow(id: AppWindowID.programInfo.rawValue)
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+
+                Button {
+                    openWindow(id: AppWindowID.mediaInfo.rawValue)
+                } label: {
+                    Label(
+                        MediaInfoWindowView_macOS.title, systemImage: MediaInfoWindowView_macOS.icon
+                    )
+                }
+                .disabled(appModel.focusedPlayerState?.kirinoEngine == nil)
             }
         #else
             CommandGroup(replacing: .newItem) {

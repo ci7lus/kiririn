@@ -22,8 +22,6 @@
                         Text(statusText)
                             .foregroundStyle(statusStyle)
                     }
-                } footer: {
-                    Text("同じローカルネットワーク上のiPhoneまたはiPadのkiririnアプリからプレイヤーを操作できます。")
                 }
 
                 if isReceiverEnabled {
@@ -49,8 +47,6 @@
                         .buttonStyle(.plain)
                     } header: {
                         Text("ペアリング")
-                    } footer: {
-                        Text("初回接続時にはPINコードが必要です。")
                     }
                 }
 

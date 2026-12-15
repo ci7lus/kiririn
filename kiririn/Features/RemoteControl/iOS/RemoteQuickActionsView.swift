@@ -8,12 +8,13 @@
         @State private var isReloadConfirmationPresented = false
         @State private var isCloseConfirmationPresented = false
 
-        private let columns = [
-            GridItem(.flexible()),
-            GridItem(.flexible()),
-            GridItem(.flexible()),
-            GridItem(.flexible()),
-        ]
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+        private var columns: [GridItem] {
+            Array(
+                repeating: GridItem(.flexible()), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4
+            )
+        }
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.player.id == rhs.player.id
