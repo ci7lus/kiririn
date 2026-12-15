@@ -19,14 +19,13 @@ nonisolated struct ProgramGuideVisibleRange: Equatable, Sendable {
 
         let timelineHeight =
             CGFloat(timelineEnd.timeIntervalSince(timelineStart) / 60) * minuteHeight
+        // 時間軸の原点と表示領域の上端はともに固定ヘッダーの直下にある。
         let visibleHeight = max(viewportHeight - sectionHeaderHeight, 0)
-        let visibleTop = min(
-            max(verticalScrollOffset - sectionHeaderHeight, 0),
-            timelineHeight
-        )
+        let visibleTop = min(max(verticalScrollOffset, 0), timelineHeight)
         let quantum = 30 * minuteHeight
-        let bufferedTop = max(visibleTop - visibleHeight, 0)
-        let bufferedBottom = min(visibleTop + visibleHeight * 2, timelineHeight)
+        let buffer = visibleHeight * 0.5
+        let bufferedTop = max(visibleTop - buffer, 0)
+        let bufferedBottom = min(visibleTop + visibleHeight + buffer, timelineHeight)
         let quantizedTop = floor(bufferedTop / quantum) * quantum
         let quantizedBottom = min(
             ceil(bufferedBottom / quantum) * quantum,
@@ -67,10 +66,7 @@ nonisolated struct ProgramGuideVisibleRange: Equatable, Sendable {
 
         let timelineHeight =
             CGFloat(timelineEnd.timeIntervalSince(timelineStart) / 60) * minuteHeight
-        let visibleTop = min(
-            max(verticalScrollOffset - sectionHeaderHeight, 0),
-            timelineHeight
-        )
+        let visibleTop = min(max(verticalScrollOffset, 0), timelineHeight)
         let visibleBottom = min(visibleTop + visibleHeight, timelineHeight)
         let rangeTop = min(
             max(CGFloat(start.timeIntervalSince(timelineStart) / 60) * minuteHeight, 0),
@@ -80,7 +76,7 @@ nonisolated struct ProgramGuideVisibleRange: Equatable, Sendable {
             max(CGFloat(end.timeIntervalSince(timelineStart) / 60) * minuteHeight, 0),
             timelineHeight
         )
-        let updateMargin = visibleHeight * 0.2
+        let updateMargin = visibleHeight * 0.15
         let needsEarlierPrograms =
             rangeTop > 0 && visibleTop - rangeTop < updateMargin
         let needsLaterPrograms =

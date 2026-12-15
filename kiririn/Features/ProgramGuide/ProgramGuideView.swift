@@ -51,10 +51,6 @@ struct ProgramGuideView: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.isTabActive) private var isTabActive
     @Environment(\.showsTabNavigation) private var showsTabNavigation
-    #if os(macOS)
-        @Environment(AppModel.self) private var appModel
-    #endif
-
     @State private var selectedBroadcastType = "all"
     @State private var isSearchSheetPresented = false
     @State private var sheetSearchText = ""
@@ -83,11 +79,9 @@ struct ProgramGuideView: View {
     @State private var timelineStartValue: Date
     @State private var timelineEndValue: Date
     @State private var dateChipLabels: [Int: String]
-    @State private var offsetTracker = HorizontalOffsetTracker()
     @State private var horizontalScrollResetToken = 0
     @State private var horizontalScrollController = ProgramGuideHorizontalScrollController()
     @State private var selectedProgram: ProgramSelection? = nil
-    @State private var serviceSelectionForPlayback: TVService? = nil
     @State private var lastAnchorTime: Date? = nil
     @FocusState private var isSearchFieldFocused: Bool
     @Namespace private var glassNamespace
@@ -104,22 +98,6 @@ struct ProgramGuideView: View {
     private let maximumFutureDays = 7
     private let favoriteBroadcastType = "favorites"
     private let horizontalScrollLeadingAnchorID = "programGuideHorizontalLeadingAnchor"
-
-    #if os(macOS)
-        private var openPlayerWindow: ((Playable) -> Void) {
-            { playable in
-                appModel.openRequestCoordinator.openPlayable(playable)
-            }
-        }
-    #endif
-
-    private var programGuideOpenWindowAction: ((Playable) -> Void)? {
-        #if os(macOS)
-            openPlayerWindow
-        #else
-            nil
-        #endif
-    }
 
     private var anchorTime: Date {
         anchorTimeValue
@@ -361,10 +339,10 @@ struct ProgramGuideView: View {
                 .onScrollGeometryChange(for: CGFloat.self) { geo in
                     geo.contentOffset.x
                 } action: { _, new in
-                    offsetTracker.horizontalOffset = new
+                    viewportModel.updateHorizontalOffset(new, columnWidth: channelColumnWidth)
                 }
                 .onScrollGeometryChange(for: CGFloat.self) { geo in
-                    geo.contentOffset.y
+                    geo.contentOffset.y + geo.contentInsets.top
                 } action: { _, new in
                     updateVerticalOffset(new)
                 }
@@ -400,10 +378,22 @@ struct ProgramGuideView: View {
                 }
                 .zIndex(3000)
 
-            LazyHStack(spacing: 0) {
-                ForEach(displayChannels) { channel in
-                    serviceHeaderCell(for: channel.service)
-                        .id(channel.id)
+            ProgramGuideChannelStack(
+                channels: displayChannels,
+                columnWidth: channelColumnWidth,
+                viewportWidth: max(1, viewportWidth - timeRulerWidth),
+                viewportModel: viewportModel
+            ) { channel in
+                ProgramGuideServiceHeader(
+                    service: channel.service, manager: manager, playerState: playerState
+                )
+                .equatable()
+                .frame(width: channelColumnWidth, height: sectionHeaderHeight, alignment: .leading)
+                .background(Color.kiririnSecondarySystemBackground)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.kiririnSeparator.opacity(0.6))
+                        .frame(width: 1)
                 }
             }
             // チャンネル数がビューポートを埋めない場合の右側余白
@@ -438,7 +428,7 @@ struct ProgramGuideView: View {
                 viewportModel: viewportModel,
                 viewport: {
                     CGRect(
-                        x: max(0, offsetTracker.horizontalOffset),
+                        x: max(0, viewportModel.horizontalOffset),
                         y: max(0, viewportModel.verticalOffset),
                         width: max(1, viewportWidth - timeRulerWidth),
                         height: max(1, viewportHeight - sectionHeaderHeight))
@@ -664,7 +654,7 @@ struct ProgramGuideView: View {
             updateVerticalOffset(offset)
             let maximumHorizontalOffset = max(contentWidth - viewportWidth, 0)
             let horizontalOffset = min(
-                max(offsetTracker.horizontalOffset, 0),
+                max(viewportModel.horizontalOffset, 0),
                 maximumHorizontalOffset
             )
             let updateScrollPosition = {
@@ -703,10 +693,13 @@ struct ProgramGuideView: View {
     }
 
     private func resetHorizontalScrollPosition(proxy: ScrollViewProxy) {
-        offsetTracker.horizontalOffset = 0
         #if os(iOS)
-            horizontalScrollController.scrollToLeading(animated: true)
+            // 先頭の描画範囲を超える距離をアニメーションすると、途中の列が空白になる。
+            horizontalScrollController.scrollToLeading(
+                animated: abs(viewportModel.horizontalOffset) <= channelColumnWidth
+            )
         #else
+            viewportModel.updateHorizontalOffset(0, columnWidth: channelColumnWidth)
             withAnimation {
                 proxy.scrollTo(horizontalScrollLeadingAnchorID)
             }
@@ -749,7 +742,7 @@ struct ProgramGuideView: View {
 
         let maximumHorizontalOffset = max(contentWidth - viewportWidth, 0)
         let horizontalOffset = min(
-            max(offsetTracker.horizontalOffset, 0),
+            max(viewportModel.horizontalOffset, 0),
             maximumHorizontalOffset
         )
         if maximumHorizontalOffset > 0 {
@@ -781,33 +774,24 @@ struct ProgramGuideView: View {
     }
 
     private func updateDisplayChannels() {
-        var updatedChannels: [GuideChannel] =
-            channels
-            .filter { channel in
-                if selectedBroadcastType == "all" {
-                    return true
-                }
-                if selectedBroadcastType == favoriteBroadcastType {
-                    return manager.isFavorite(channel.service)
-                }
-                return (channel.service.channel?.type ?? "その他") == selectedBroadcastType
+        var updatedChannels: [GuideChannel]
+        switch selectedBroadcastType {
+        case "all":
+            updatedChannels = channels
+        case favoriteBroadcastType:
+            updatedChannels = channels.filter { manager.isFavorite($0.service) }
+        default:
+            updatedChannels = channels.filter {
+                ($0.service.channel?.type ?? "その他") == selectedBroadcastType
             }
-            .compactMap { channel in
-                guard !channel.programs.isEmpty else { return nil }
-                return GuideChannel(
-                    id: channel.id, service: channel.service, programs: channel.programs)
-            }
+        }
 
         // サーバー切断等でお気に入りチャンネルの番組が取得できない場合は「すべて」にフォールバック
         if updatedChannels.isEmpty && selectedBroadcastType == favoriteBroadcastType
             && hasAttemptedLoad
         {
             selectedBroadcastType = "all"
-            updatedChannels = channels.compactMap { channel in
-                guard !channel.programs.isEmpty else { return nil }
-                return GuideChannel(
-                    id: channel.id, service: channel.service, programs: channel.programs)
-            }
+            updatedChannels = channels
         }
         if displayChannels != updatedChannels {
             displayChannels = updatedChannels
@@ -848,50 +832,6 @@ struct ProgramGuideView: View {
                 try? await Task.sleep(nanoseconds: 120_000_000)
             #endif
             isSearchSheetPresented = false
-        }
-    }
-
-    @ViewBuilder
-    private func serviceHeaderCell(for service: TVService) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                Task { await playService(service) }
-            } label: {
-                HStack(spacing: 8) {
-                    programGuideServiceLogo(for: service, manager: manager)
-                    Text(service.name)
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                        .serviceOpenLinkContextMenu(for: service)
-
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .playbackServerSelectionDialog(
-                service: service,
-                selectedService: $serviceSelectionForPlayback,
-                manager: manager,
-                onSelect: { candidate in
-                    Task { await playCandidate(candidate) }
-                }
-            )
-
-            favoriteButton(for: service)
-        }
-        .padding(.leading, 10)
-        #if os(macOS)
-            .padding(.trailing, 10)
-        #endif
-        .frame(width: channelColumnWidth, height: sectionHeaderHeight, alignment: .leading)
-        .background(Color.kiririnSecondarySystemBackground)
-        .overlay(alignment: .leading) {
-            Rectangle()
-                .fill(Color.kiririnSeparator.opacity(0.6))
-                .frame(width: 1)
         }
     }
 
@@ -1167,8 +1107,95 @@ struct ProgramGuideView: View {
         return markers
     }
 
+    private func broadcastTypeDisplayName(_ type: String) -> String {
+        switch type {
+        case "all": return "すべて"
+        case favoriteBroadcastType: return "お気に入り"
+        case "GR": return "地デジ"
+        case "BS": return "BS"
+        case "CS": return "CS"
+        case "SKY": return "SKY"
+        case "CATV": return "CATV"
+        default: return type
+        }
+    }
+
+    private static let hourFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ja_JP")
+        formatter.dateFormat = "HH"
+        return formatter
+    }()
+
+    private static let dayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ja_JP")
+        formatter.dateFormat = "M/d(EEE)"
+        return formatter
+    }()
+
+}
+
+private struct ProgramGuideServiceHeader: View, Equatable {
+    let service: TVService
+    let manager: ServerManager
+    let playerState: PlayerState
+    @State private var serviceSelectionForPlayback: TVService?
+    #if os(macOS)
+        @Environment(AppModel.self) private var appModel
+    #endif
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.service.contentSnapshot == rhs.service.contentSnapshot
+            && lhs.manager === rhs.manager && lhs.playerState === rhs.playerState
+    }
+
+    private var programGuideOpenWindowAction: ((Playable) -> Void)? {
+        #if os(macOS)
+            { playable in appModel.openRequestCoordinator.openPlayable(playable) }
+        #else
+            nil
+        #endif
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                Task { await playService() }
+            } label: {
+                HStack(spacing: 8) {
+                    programGuideServiceLogo(for: service, manager: manager)
+                    Text(service.name)
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                        .serviceOpenLinkContextMenu(for: service)
+
+                    Spacer(minLength: 0)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .playbackServerSelectionDialog(
+                service: service,
+                selectedService: $serviceSelectionForPlayback,
+                manager: manager,
+                onSelect: { candidate in
+                    Task { await playCandidate(candidate) }
+                }
+            )
+
+            favoriteButton
+        }
+        .padding(.leading, 10)
+        #if os(macOS)
+            .padding(.trailing, 10)
+        #endif
+    }
+
     @ViewBuilder
-    private func favoriteButton(for service: TVService) -> some View {
+    private var favoriteButton: some View {
         let isFavorite = manager.isFavorite(service)
 
         Button {
@@ -1189,20 +1216,7 @@ struct ProgramGuideView: View {
         .help(isFavorite ? "お気に入り解除" : "お気に入り追加")
     }
 
-    private func broadcastTypeDisplayName(_ type: String) -> String {
-        switch type {
-        case "all": return "すべて"
-        case favoriteBroadcastType: return "お気に入り"
-        case "GR": return "地デジ"
-        case "BS": return "BS"
-        case "CS": return "CS"
-        case "SKY": return "SKY"
-        case "CATV": return "CATV"
-        default: return type
-        }
-    }
-
-    private func playService(_ service: TVService) async {
+    private func playService() async {
         let candidates = manager.playbackCandidates(for: service)
         if candidates.count > 1 {
             serviceSelectionForPlayback = service
@@ -1226,19 +1240,4 @@ struct ProgramGuideView: View {
             openWindow: programGuideOpenWindowAction
         )
     }
-
-    private static let hourFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ja_JP")
-        formatter.dateFormat = "HH"
-        return formatter
-    }()
-
-    private static let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "ja_JP")
-        formatter.dateFormat = "M/d(EEE)"
-        return formatter
-    }()
-
 }

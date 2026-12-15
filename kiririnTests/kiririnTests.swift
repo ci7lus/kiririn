@@ -339,10 +339,13 @@ struct KiririnTests {
 
         let timelineStart = Date(timeIntervalSince1970: 900)
         let timelineEnd = Date(timeIntervalSince1970: 1_200)
+        let service = TVService(
+            id: "20-10", serviceId: 10, networkId: 20, transportStreamId: nil, name: "テスト局",
+            type: .digitalTelevision, remoteControlKeyId: nil, hasLogoData: false,
+            channel: nil, serverId: "server")
         let first = ProgramChannelColumnView(
-            channelId: "20-10",
-            channelName: "テスト局",
-            programs: [makeProgram(id: "first")],
+            channel: GuideChannel(
+                id: "20-10", service: service, programs: [makeProgram(id: "first")]),
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
             minuteHeight: 1,
@@ -355,9 +358,8 @@ struct KiririnTests {
             onProgramTapped: { _ in }
         )
         let second = ProgramChannelColumnView(
-            channelId: "20-10",
-            channelName: "テスト局",
-            programs: [makeProgram(id: "second")],
+            channel: GuideChannel(
+                id: "20-10", service: service, programs: [makeProgram(id: "second")]),
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
             minuteHeight: 1,
@@ -373,6 +375,35 @@ struct KiririnTests {
         #expect(first != second)
     }
 
+    @MainActor
+    @Test func programGuideKeepsOnlyNearbyColumnsWhileScrolling() {
+        let start = Date(timeIntervalSince1970: 0)
+        let model = ProgramGuideViewportModel(
+            visibleRange: ProgramGuideVisibleRange(
+                start: start, end: start.addingTimeInterval(3600))
+        )
+        func columns(_ count: Int, width: CGFloat = 357) -> Range<Int> {
+            model.renderedColumns(channelCount: count, viewportWidth: width, columnWidth: 220)
+        }
+
+        model.updateHorizontalOffset(-35, columnWidth: 220)
+        #expect(columns(107) == 0..<3)
+        model.updateHorizontalOffset(4400, columnWidth: 220)
+        #expect(columns(107) == 19..<23)
+        model.updateHorizontalOffset(4509, columnWidth: 220)
+        #expect(model.horizontalOffset == 4509)
+        #expect(columns(107) == 19..<23)
+        model.updateHorizontalOffset(4510, columnWidth: 220)
+        #expect(columns(107) == 20..<24)
+        #expect(columns(107, width: 850) == 20..<26)
+
+        model.updateHorizontalOffset(23183, columnWidth: 220)
+        #expect(columns(107) == 104..<107)
+        #expect(columns(5) == 2..<5)
+        #expect(columns(1) == 0..<1)
+        #expect(columns(0).isEmpty)
+    }
+
     @Test func programGuideVisibleRangeUsesBufferedQuantizedWindow() {
         let timelineStart = Date(timeIntervalSince1970: 0)
         let timelineEnd = timelineStart.addingTimeInterval(24 * 60 * 60)
@@ -381,13 +412,13 @@ struct KiririnTests {
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
             minuteHeight: 2.5,
-            verticalScrollOffset: 52 + 300 * 2.5,
+            verticalScrollOffset: 300 * 2.5,
             viewportHeight: 552,
             sectionHeaderHeight: 52
         )
 
-        #expect(range.start == timelineStart.addingTimeInterval(90 * 60))
-        #expect(range.end == timelineStart.addingTimeInterval(720 * 60))
+        #expect(range.start == timelineStart.addingTimeInterval(180 * 60))
+        #expect(range.end == timelineStart.addingTimeInterval(600 * 60))
     }
 
     @Test func programGuideVisibleRangeClampsToTimelineBounds() {
@@ -461,12 +492,30 @@ struct KiririnTests {
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
             minuteHeight: 2.5,
-            verticalScrollOffset: 52 + 30 * 2.5,
+            verticalScrollOffset: 30 * 2.5,
             viewportHeight: 552,
             sectionHeaderHeight: 52
         )
 
         #expect(!needsRefresh)
+    }
+
+    @Test @MainActor func programGuideVisibleRangeRefreshesBeforeBottomIsExposed() {
+        let start = Date(timeIntervalSince1970: 0)
+        let end = start.addingTimeInterval(24 * 60 * 60)
+        let initial = ProgramGuideVisibleRange.make(
+            timelineStart: start, timelineEnd: end, minuteHeight: 2.5,
+            verticalScrollOffset: 0, viewportHeight: 320, sectionHeaderHeight: 52
+        )
+        let model = ProgramGuideViewportModel(visibleRange: initial)
+
+        // 190ptスクロールすると下端は458ptに達し、450ptからの番組が8pt見える。
+        model.updateVerticalOffset(
+            190, timelineStart: start, timelineEnd: end, minuteHeight: 2.5,
+            viewportHeight: 320, sectionHeaderHeight: 52
+        )
+        #expect(initial.end == start.addingTimeInterval(180 * 60))
+        #expect(model.visibleRange.end == start.addingTimeInterval(240 * 60))
     }
 
     @Test func programGuideVisibleRangeRefreshesNearBufferEdge() {
@@ -480,7 +529,7 @@ struct KiririnTests {
             viewportHeight: 552,
             sectionHeaderHeight: 52
         )
-        let verticalScrollOffset = 52 + 190 * 2.5
+        let verticalScrollOffset = 190 * 2.5
         let needsRefresh = initialRange.needsRefresh(
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
@@ -502,7 +551,7 @@ struct KiririnTests {
         #expect(refreshedRange != initialRange)
         #expect(
             refreshedRange.end
-                == timelineStart.addingTimeInterval(600 * 60)
+                == timelineStart.addingTimeInterval(510 * 60)
         )
     }
 }
