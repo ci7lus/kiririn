@@ -607,6 +607,7 @@ struct PluginsSettingsView: View {
                                 }
                             )
                         )
+                        .tint(.controlFill)
                     }
                 }
                 .formStyle(.grouped)
@@ -767,10 +768,10 @@ struct PluginInstallConfirmationSheet: View {
                         Button(role: .confirm) {
                             onConfirm()
                         }
-                        .tint(.primaryFill)
+                        .tint(.confirmationTint)
                     } else {
                         Button(request.confirmButtonTitle, action: onConfirm)
-                            .tint(.primaryFill)
+                            .tint(.confirmationTint)
                     }
                 }
             }

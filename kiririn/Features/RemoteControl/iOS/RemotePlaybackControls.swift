@@ -23,7 +23,7 @@
                         in: 0...max(player.duration, 1),
                         onEditingChanged: seekEditingChanged
                     )
-                    .tint(.primaryFill)
+                    .tint(.controlFill)
                     .accessibilityLabel("再生位置")
                 }
 

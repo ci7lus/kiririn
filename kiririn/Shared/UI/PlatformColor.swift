@@ -17,8 +17,23 @@ extension Color {
         Color(AppModel.shared.playbackEngine == .kirino ? "KirinoAccentText" : "PinkAccentText")
     }
 
+    /// 白文字を載せるボタンや選択中の日付の背景に使う。
     @MainActor static var primaryFill: Color {
         Color(AppModel.shared.playbackEngine == .kirino ? "KirinoPrimaryFill" : "AccentColor")
+    }
+
+    /// スイッチ、スライダー、白い記号の背景に使う。
+    @MainActor static var controlFill: Color {
+        Color(AppModel.shared.playbackEngine == .kirino ? "KirinoControlFill" : "AccentColor")
+    }
+
+    @MainActor static var confirmationTint: Color {
+        #if os(iOS)
+            if #available(iOS 26, *) { return .controlFill }
+            return .accentText
+        #else
+            return .primaryFill
+        #endif
     }
 
     static let favorite = Color.yellow.mix(with: .primary, by: 0.4, in: .device)
@@ -82,10 +97,40 @@ extension Color {
 
 extension View {
     func playerTheme() -> some View {
-        accentColor(.accentText)
-            .toggleStyle(PlayerToggleStyle(tint: .primaryFill))
+        let accent = Color.accentText
+        return accentColor(accent)
+            .toggleStyle(PlayerToggleStyle(tint: .controlFill))
+            #if os(iOS)
+                .background { PlayerWindowTint(color: accent).allowsHitTesting(false) }
+            #endif
     }
 }
+
+#if os(iOS)
+    // シートやアラートには親ビューのアクセント色が引き継がれないため、ウインドウにも同じ色を設定する。
+    private struct PlayerWindowTint: UIViewRepresentable {
+        let color: Color
+
+        func makeUIView(context: Context) -> TintView { TintView() }
+
+        func updateUIView(_ view: TintView, context: Context) {
+            view.color = UIColor(color)
+        }
+
+        final class TintView: UIView {
+            var color: UIColor? {
+                didSet {
+                    if color != oldValue { window?.tintColor = color }
+                }
+            }
+
+            override func didMoveToWindow() {
+                super.didMoveToWindow()
+                window?.tintColor = color
+            }
+        }
+    }
+#endif
 
 private struct PlayerToggleStyle: ToggleStyle {
     let tint: Color

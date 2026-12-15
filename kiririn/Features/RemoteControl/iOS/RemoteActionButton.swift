@@ -20,7 +20,7 @@
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.caption)
                                     .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, Color.primaryFill)
+                                    .foregroundStyle(.white, Color.controlFill)
                                     .offset(x: 8, y: -5)
                             }
                         }

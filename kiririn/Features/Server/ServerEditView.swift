@@ -83,6 +83,7 @@ struct ServerEditView: View {
                         Toggle("録画", isOn: $recordingEnabled)
                             .disabled(!type.supportsRecording)
                     }
+                    .tint(.controlFill)
 
                     Section {
                         Button {
@@ -163,7 +164,7 @@ struct ServerEditView: View {
                             Button("保存", action: save)
                         }
                     }
-                    .tint(.primaryFill)
+                    .tint(.confirmationTint)
                     .disabled(name.isEmpty || (type.requiresBaseURL && baseURL.isEmpty))
                 }
             }

@@ -199,19 +199,6 @@
                         .opacity(isControllerVisible ? 1 : 0)
                         .allowsHitTesting(isControllerVisible)
 
-                    if let session = playerState.dataBroadcastSession,
-                        let request = session.inputRequest
-                    {
-                        Color.black.opacity(0.35)
-                            .ignoresSafeArea()
-                        BMLTextInputView(
-                            request: request,
-                            onSubmit: { session.submitInput($0, requestId: request.id) },
-                            onCancel: { session.cancelInput(requestId: request.id) }
-                        )
-                        .id(request.id)
-                    }
-
                     seekFeedbackOverlay(scale: overlayScale)
                     volumeFeedbackOverlay(scale: overlayScale)
                     captureFeedbackOverlay(scale: overlayScale)
@@ -349,6 +336,7 @@
 
             }
             .buttonStyle(.plain)
+            .background { BMLTextInputView(session: playerState.dataBroadcastSession) }
         }
 
         private func controllerOverlay(scale: CGFloat) -> some View {

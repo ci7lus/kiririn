@@ -302,23 +302,7 @@ struct PlayerOverlayView_iOS: View {
             guard let request = playerState.seekFeedbackRequest else { return }
             showSeekFeedback(text: request.text, duration: request.duration)
         }
-        .sheet(
-            item: Binding<DataBroadcastSession.InputRequest?>(
-                get: { playerState.dataBroadcastSession?.inputRequest },
-                set: { _ in }
-            )
-        ) { (request: DataBroadcastSession.InputRequest) in
-            BMLTextInputView(
-                request: request,
-                onSubmit: {
-                    playerState.dataBroadcastSession?.submitInput($0, requestId: request.id)
-                },
-                onCancel: {
-                    playerState.dataBroadcastSession?.cancelInput(requestId: request.id)
-                }
-            )
-            .presentationDetents([request.isMultiline ? .medium : .height(260)])
-        }
+        .background { BMLTextInputView(session: playerState.dataBroadcastSession) }
         .modifier(PlayerOperationErrorAlert(playerState: playerState))
         .onChange(of: playerState.isRecording) { oldValue, newValue in
             if newValue {
@@ -343,11 +327,12 @@ struct PlayerOverlayView_iOS: View {
     @ViewBuilder
     private func playerLayers(in surfaceFrame: CGRect) -> some View {
         let session = playerState.dataBroadcastSession
+        let showsBMLContent = playerState.showsBMLContentInPlayer
         let stageFrame = session?.stageFrame(in: surfaceFrame) ?? surfaceFrame
         let videoFrame =
-            playerState.bmlContentVisible
+            showsBMLContent
             ? session?.videoFrame(in: stageFrame) ?? stageFrame : surfaceFrame
-        if playerState.bmlContentVisible,
+        if showsBMLContent,
             let rgb = session?.backgroundColorRGB
         {
             Color(
@@ -388,7 +373,7 @@ struct PlayerOverlayView_iOS: View {
             .position(x: videoFrame.midX, y: videoFrame.midY)
         }
 
-        if playerState.bmlContentVisible,
+        if showsBMLContent,
             session?.hidesVideo == true
         {
             let rgb = session?.backgroundColorRGB ?? 0
@@ -409,7 +394,7 @@ struct PlayerOverlayView_iOS: View {
                 .frame(width: stageFrame.width, height: stageFrame.height)
                 .clipped()
                 .position(x: stageFrame.midX, y: stageFrame.midY)
-                .opacity(playerState.bmlContentVisible ? 1 : 0)
+                .opacity(showsBMLContent ? 1 : 0)
                 .ignoresSafeArea(edges: verticalSizeClass == .compact ? .bottom : [])
         }
 
@@ -431,7 +416,8 @@ struct PlayerOverlayView_iOS: View {
             }
         }
 
-        if appModel.showsDataBroadcastReceivingIndicator, let session,
+        if playerState.allowsDataBroadcastPresentation,
+            appModel.showsDataBroadcastReceivingIndicator, let session,
             let indicator = session.receivingIndicator
         {
             BMLReceivingOverlay(
@@ -3023,7 +3009,6 @@ struct PlayerInfoSheet: View {
                 {
                     Text(sub)
                         .broadcastFont(.subheadline)
-                        .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
             }
