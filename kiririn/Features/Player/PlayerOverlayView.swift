@@ -2877,33 +2877,32 @@ struct PlayerInfoSheet: View {
     @GestureState(
         resetTransaction: Transaction(animation: .spring(response: 0.3, dampingFraction: 0.8)))
     private var dragOffset: CGFloat = 0
-    private let headerHeight: CGFloat = 78
-    private let contentTopPadding: CGFloat = 78
-    private let sheetCornerRadius: CGFloat = 50
 
     var body: some View {
+        sheet
+            .offset(y: dragOffset)
+    }
+
+    @ViewBuilder
+    private var sheet: some View {
         if #available(iOS 26, *) {
+            let shape = UnevenRoundedRectangle(topLeadingRadius: 48, topTrailingRadius: 48)
             infoSheetContent
-                .clipShape(RoundedRectangle(cornerRadius: sheetCornerRadius, style: .continuous))
-                .glassEffect(
-                    .regular.interactive(),
-                    in: RoundedRectangle(cornerRadius: sheetCornerRadius, style: .continuous)
-                )
-                .offset(y: dragOffset)
+                .clipShape(shape)
+                .glassEffect(.regular, in: shape)
         } else {
             infoSheetContent
                 .background(Color.kiririnSystemBackground)
                 .clipShape(.rect(topLeadingRadius: 16, topTrailingRadius: 16))
-                .offset(y: dragOffset)
         }
     }
 
     private var infoSheetContent: some View {
-        ZStack(alignment: .top) {
+        ProgramInfoNavigationStack(onClose: dismiss) {
             ScrollView {
                 content
                     .padding(.horizontal, 16)
-                    .padding(.top, contentTopPadding)
+                    .padding(.top, 12)
                     .padding(.bottom, 32)
             }
             .scrollBounceBehavior(.always, axes: .vertical)
@@ -2912,81 +2911,25 @@ struct PlayerInfoSheet: View {
             } action: { _, pulledPastThreshold in
                 if pulledPastThreshold { dismiss() }
             }
-
-            infoSheetHeader
+            .containerBackground(.clear, for: .navigation)
         }
-    }
-
-    private var infoSheetHeader: some View {
-        ZStack(alignment: .top) {
-            infoSheetHeaderBackdrop
-
-            Capsule()
-                .fill(Color.kiririnTertiaryLabel)
-                .frame(width: 36, height: 5)
-                .padding(.top, 6)
-
-            HStack {
-                dismissButton
-                Spacer()
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 24)
-
-            Text("番組詳細")
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.primary)
-                .padding(.top, 36)
+        .padding(.top, 6)
+        .overlay(alignment: .top) {
+            // 標準の閉じるボタンにタップが届くよう、先頭側をドラッグ領域から外す。
+            Color.clear
+                .frame(height: 60)
+                .contentShape(Rectangle())
+                .gesture(dismissDragGesture)
+                .padding(.leading, 64)
+                .overlay(alignment: .top) {
+                    Capsule()
+                        .fill(.secondary.opacity(0.65))
+                        .frame(width: 60, height: 4)
+                        .padding(.top, 6)
+                        .allowsHitTesting(false)
+                }
+                .accessibilityHidden(true)
         }
-        .frame(height: headerHeight)
-        .contentShape(Rectangle())
-        .gesture(dismissDragGesture)
-    }
-
-    private var infoSheetHeaderBackdrop: some View {
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            .overlay {
-                Color.kiririnSystemBackground.opacity(0.22)
-            }
-            .frame(height: headerHeight)
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.74),
-                        .init(color: .clear, location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .allowsHitTesting(false)
-    }
-
-    @ViewBuilder
-    private var dismissButton: some View {
-        Button {
-            dismiss()
-        } label: {
-            if #available(iOS 26, *) {
-                Image(systemName: "xmark")
-                    .font(.title2)
-                    .fontWeight(.bold)
-                    .frame(width: 48, height: 48)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .contentShape(.circle)
-            } else {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 40, height: 40)
-                    .background(Color.kiririnTertiarySystemFill, in: Circle())
-                    .contentShape(.circle)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("閉じる")
     }
 
     @ViewBuilder

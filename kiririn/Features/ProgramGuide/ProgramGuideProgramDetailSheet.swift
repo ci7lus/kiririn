@@ -5,7 +5,7 @@ struct ProgramGuideProgramDetailSheetView: View {
     let onClose: () -> Void
 
     var body: some View {
-        NavigationStack {
+        ProgramInfoNavigationStack(onClose: onClose) {
             ScrollView {
                 ProgramInfoContentView(
                     program: selection.program,
@@ -13,23 +13,6 @@ struct ProgramGuideProgramDetailSheetView: View {
                 )
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-            }
-            .navigationTitle("番組詳細")
-            #if os(iOS)
-                .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if #available(iOS 26, macOS 26, *) {
-                        Button(role: .close) {
-                            onClose()
-                        }
-                    } else {
-                        Button("閉じる") {
-                            onClose()
-                        }
-                    }
-                }
             }
         }
         #if os(macOS)
@@ -39,5 +22,29 @@ struct ProgramGuideProgramDetailSheetView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         #endif
+    }
+}
+
+struct ProgramInfoNavigationStack<Content: View>: View {
+    let onClose: () -> Void
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        NavigationStack {
+            content
+                .navigationTitle("番組詳細")
+                #if os(iOS)
+                    .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        if #available(iOS 26, macOS 26, *) {
+                            Button(role: .close, action: onClose)
+                        } else {
+                            Button("閉じる", action: onClose)
+                        }
+                    }
+                }
+        }
     }
 }
