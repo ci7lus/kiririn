@@ -1,0 +1,15 @@
+min_version = "2026.12.5"
+
+[tools]
+node = "24.24.0"
+sentry-cli = { version = "3.6.2", lazy = true }
+
+[settings]
+minimum_release_age = "7d"
+# Use the npm bundled with Node.js even if a separate npm is configured globally.
+disable_tools = ["npm:npm"]
+lockfile = true
+lockfile_platforms = ["macos-arm64", "macos-x64"]
+
+[tool_config]
+locked = true

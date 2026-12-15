@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if ! command -v mise >/dev/null 2>&1; then
+  echo "mise is required to build the BML web bundle (see README.md)." >&2
+  exit 1
+fi
+mise lock --check
+
 # VLCKit
 # https://github.com/neneka/vlckit/releases
 REVISION="202609020405"
@@ -61,11 +67,7 @@ curl -sL "https://github.com/vivid-lapin/rounded-mplus-wadalab-mix/releases/down
 # BML (データ放送) Webバンドル
 echo "Building BML web bundle..."
 git submodule update --init --force web/web-bml
-if ! command -v npm >/dev/null 2>&1; then
-  echo "npm is required to build the BML web bundle (see web/bml)." >&2
-  exit 1
-fi
-(cd web/bml && npm ci && npm run build)
+(cd web/bml && mise exec -- npm ci && mise exec -- npm run build)
 BML_DEST="kiririn/Features/Player/DataBroadcast/Web/dist"
 rm -rf "$BML_DEST"
 mkdir -p "$(dirname "$BML_DEST")"
