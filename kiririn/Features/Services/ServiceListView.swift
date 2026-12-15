@@ -1093,12 +1093,10 @@ struct ServiceRowView: View {
                     if let program = currentProgram,
                         !program.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     {
-                        Text(program.name)
-                            .broadcastFont(.headline, weight: .semibold)
+                        BroadcastLabel(program.name, .headline, weight: .semibold)
                             .foregroundStyle(.primary)
                         if let programDescriptionText = programDescriptionText {
-                            Text(programDescriptionText)
-                                .broadcastFont(.caption)
+                            BroadcastLabel(programDescriptionText, .caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -1120,8 +1118,7 @@ struct ServiceRowView: View {
                     if let nextProgramText {
                         HStack(spacing: 4) {
                             Image(systemName: "chevron.right")
-                            Text(nextProgramText)
-                                .broadcastFont(.footnote)
+                            BroadcastLabel(nextProgramText, .footnote)
                                 .lineLimit(1)
                         }
                         .font(.footnote)

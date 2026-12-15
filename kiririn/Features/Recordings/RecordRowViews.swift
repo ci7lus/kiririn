@@ -88,16 +88,14 @@ struct RecordRowView: View {
                 thumbnailView
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(record.name)
-                        .broadcastFont(.subheadline, weight: .medium)
+                    BroadcastLabel(record.name, .subheadline, weight: .medium)
                         .foregroundStyle(.primary)
 
                     if let channelName = record.serviceName?.trimmingCharacters(
                         in: .whitespacesAndNewlines),
                         !channelName.isEmpty
                     {
-                        Text(channelName)
-                            .broadcastFont(.caption)
+                        BroadcastLabel(channelName, .caption)
                             .foregroundStyle(.secondary)
                     }
 
@@ -291,16 +289,14 @@ struct RecordDownloadRowView: View {
             .clipShape(.rect(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(record.name)
-                    .broadcastFont(.subheadline, weight: .medium)
+                BroadcastLabel(record.name, .subheadline, weight: .medium)
                     .foregroundStyle(.primary)
 
                 if let channelName = record.serviceName?.trimmingCharacters(
                     in: .whitespacesAndNewlines),
                     !channelName.isEmpty
                 {
-                    Text(channelName)
-                        .broadcastFont(.caption)
+                    BroadcastLabel(channelName, .caption)
                         .foregroundStyle(.secondary)
                 }
 
@@ -340,8 +336,7 @@ struct RecordDownloadRowView: View {
                 .clipShape(.rect(cornerRadius: 8))
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(record.name)
-                    .broadcastFont(.subheadline, weight: .medium)
+                BroadcastLabel(record.name, .subheadline, weight: .medium)
                     .foregroundStyle(.primary)
 
                 HStack(spacing: 4) {

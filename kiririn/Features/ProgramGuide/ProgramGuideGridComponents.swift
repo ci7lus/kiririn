@@ -200,8 +200,7 @@ struct ProgramCellView: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let programTitle {
-                Text(programTitle)
-                    .broadcastFont(.subheadline, weight: .semibold)
+                BroadcastLabel(programTitle, .subheadline, weight: .semibold)
                     .lineLimit(2)
             } else {
                 Text("番組名なし")
@@ -219,8 +218,7 @@ struct ProgramCellView: View, Equatable {
             if availableHeight >= minimumHeightForDescription,
                 let desc = compactDescription
             {
-                Text(desc)
-                    .broadcastFont(.caption2)
+                BroadcastLabel(desc, .caption2)
                     .lineLimit(3)
             }
 

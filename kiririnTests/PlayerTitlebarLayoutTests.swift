@@ -1,5 +1,6 @@
 #if os(macOS)
     import AppKit
+    import CoreText
     import Testing
 
     @testable import kiririn
@@ -106,8 +107,8 @@
             }
 
             let known = PlayerTitlebarContent_macOS(
-                title: "ニュース🈑", serviceName: "放送局", timeRange: "19:00-19:30",
-                nextProgram: "次の番組19:30-20:00天気予報"
+                title: "ニュース🈑㊙\u{FE0F}", serviceName: "放送局", timeRange: "19:00-19:30",
+                nextProgram: "次の番組19:30-20:00天気予報☀️🈚\u{FE0F}"
             )
             let unknown = PlayerTitlebarContent_macOS(
                 title: "放送局", serviceName: "放送局", timeRange: nil, nextProgram: nil
@@ -122,18 +123,50 @@
                 window.setContentSize(
                     NSSize(width: 800 + index * 40, height: 450 + index * 20)
                 )
-                window.contentView?.layoutSubtreeIfNeeded()
+                window.contentView?.superview?.layoutSubtreeIfNeeded()
                 NotificationCenter.default.post(
                     name: NSWindow.didUpdateNotification, object: window)
                 try await Task.sleep(for: .milliseconds(80))
 
-                #expect(window.title == (index == 1 ? "放送局" : "ニュース🈑"))
+                #expect(window.title == (index == 1 ? "放送局" : "ニュース🈑㊙"))
                 #expect(
                     window.subtitle
-                        == (index == 1 ? "" : "放送局｜19:00-19:30｜次の番組19:30-20:00天気予報")
+                        == (index == 1 ? "" : "放送局｜19:00-19:30｜次の番組19:30-20:00天気予報☀️🈚")
                 )
+                if content == known {
+                    try checkBroadcastFonts(in: window, symbols: ["🈑", "㊙", "🈚"])
+                }
                 #expect(window.toolbar === expectedToolbar)
                 #expect(window.toolbarStyle == .unified)
+            }
+        }
+
+        private func checkBroadcastFonts(in window: NSWindow, symbols: [String]) throws {
+            var pending = [try #require(window.contentView?.superview)]
+            var labels: [NSAttributedString] = []
+            while let view = pending.popLast() {
+                guard view !== window.contentView else { continue }
+                pending.append(contentsOf: view.subviews)
+                if let field = view as? NSTextField, !field.isEditable {
+                    labels.append(field.attributedStringValue)
+                }
+            }
+            for symbol in symbols {
+                let label = try #require(labels.first { $0.string.contains(symbol) })
+                let range = (label.string as NSString).range(of: symbol)
+                let mark = label.attributedSubstring(from: range)
+                let font = try #require(
+                    mark.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+                #expect(font.fontName.hasPrefix("SourceHanSans"))
+                let line = CTLineCreateWithAttributedString(mark)
+                let runs = try #require(CTLineGetGlyphRuns(line) as? [CTRun])
+                #expect(!runs.isEmpty)
+                for run in runs {
+                    let attributes = CTRunGetAttributes(run) as NSDictionary
+                    let actual = try #require(attributes[kCTFontAttributeName]) as! CTFont
+                    let name = CTFontCopyPostScriptName(actual) as String
+                    #expect(name.hasPrefix("SourceHanSans"))
+                }
             }
         }
     }

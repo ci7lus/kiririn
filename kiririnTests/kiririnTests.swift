@@ -4,8 +4,10 @@
 //
 
 import ARIBStandardKit
+import CoreText
 import Foundation
 import OrderedCollections
+import SwiftUI
 import Testing
 
 @testable import kiririn
@@ -59,6 +61,50 @@ struct KiririnTests {
 
         #expect(selectedOptions == options)
         #expect(fallbackSelection == options.first)
+    }
+
+    @Test @MainActor func broadcastMarksUseBundledFontWithoutChangingSurroundingText() throws {
+        let marks = "🅊🄿🅌🅆🅋🈐🈑🈒🈓🅂🈔🈕🈖🅍🄱🄽🈗🈘🈙🈚🈛🈜🈝🈞🈟🈠🈡🈢🈣🈤🈥🅎㊙🈀🆛🆜🆝🆞🆟🆠🆡🆢🆣🆤🆥🆦🆧🆨🆩🆪🆫🆬"
+        let content = BroadcastString("特集\(marks)⚿ABC")
+        let font = BroadcastFont(size: 15, weight: .semibold)
+        let symbol = try #require(font.symbol)
+        let styled = font.styled(content)
+        #expect(content.symbolRanges.count == marks.count)
+        #expect(String(styled.characters) == content.value)
+        let range = try #require(styled.range(of: marks))
+        #expect(styled[range].font == symbol)
+        let outside = try #require(styled.range(of: "⚿ABC"))
+        #expect(styled[outside].font == nil)
+        #expect(BroadcastString("天気予報☀️").symbolRanges.isEmpty)
+
+        let bundled = try #require(SourceHanSansFont.shared)
+        let system = SourceHanSansFont.systemFont(size: 15, weight: .semibold)
+        let attributed = bundled.styled(NSAttributedString(string: marks), defaultFont: system)
+        let line = CTLineCreateWithAttributedString(attributed)
+        let runs = try #require(CTLineGetGlyphRuns(line) as? [CTRun])
+        #expect(!runs.isEmpty)
+        for run in runs {
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            let actual = try #require(attributes[kCTFontAttributeName]) as! CTFont
+            #expect((CTFontCopyPostScriptName(actual) as String).hasPrefix("SourceHanSans"))
+        }
+    }
+
+    @Test @MainActor func broadcastMarksPreserveLinksAndOrdinaryEmoji() throws {
+        let value = "🈑天気☀️㊙️🈚︎リンク"
+        let url = try #require(URL(string: "https://example.com"))
+        var linked = AttributedString(value)
+        let link = try #require(linked.range(of: "リンク"))
+        linked[link].link = url
+        let font = BroadcastFont(size: 15, weight: .regular)
+        let content = BroadcastString(value)
+        let styled = font.styled(content, original: linked)
+        #expect(String(styled.characters) == "🈑天気☀️㊙🈚リンク")
+        #expect(content.withoutSymbolVariationSelectors == String(styled.characters))
+        let range = try #require(styled.range(of: "リンク"))
+        #expect(styled[range].link == url)
+        let marks = try #require(styled.range(of: "㊙🈚"))
+        #expect(styled[marks].font == font.symbol)
     }
 
     @Test func broadcastSearchExpandsAllLabelsWithoutChangingOtherText() {

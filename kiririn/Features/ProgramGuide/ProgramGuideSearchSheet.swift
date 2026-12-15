@@ -112,14 +112,12 @@ struct ProgramGuideSearchSheetView: View {
     @ViewBuilder
     private func searchResultRow(_ result: ProgramSearchResult) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(result.program.name)
-                .broadcastFont(.body, weight: .semibold)
+            BroadcastLabel(result.program.name, .body, weight: .semibold)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
-                Text(result.service.name)
-                    .broadcastFont(.caption)
+                BroadcastLabel(result.service.name, .caption)
                     .foregroundStyle(.secondary)
 
                 Text("•")

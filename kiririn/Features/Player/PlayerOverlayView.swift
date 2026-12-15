@@ -1610,15 +1610,13 @@ struct PlayerOverlayView_iOS: View {
 
     private var miniProgramTitle: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(playerState.currentPlayable?.title ?? "")
-                .broadcastFont(.caption, weight: .semibold)
+            BroadcastLabel(playerState.currentPlayable?.title ?? "", .caption, weight: .semibold)
                 .foregroundStyle(.white)
                 .lineLimit(1)
             if let service = playerState.currentPlayable?.serviceName,
                 service != playerState.currentPlayable?.title
             {
-                Text(service)
-                    .broadcastFont(.caption2)
+                BroadcastLabel(service, .caption2)
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1)
             }
@@ -1943,15 +1941,15 @@ struct PlayerOverlayView_iOS: View {
         subtitleStyle: Font.TextStyle
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(playerState.currentPlayable?.title ?? "")
-                .broadcastFont(titleStyle, weight: titleWeight)
-                .foregroundStyle(.white)
-                .lineLimit(1)
+            BroadcastLabel(
+                playerState.currentPlayable?.title ?? "", titleStyle, weight: titleWeight
+            )
+            .foregroundStyle(.white)
+            .lineLimit(1)
             if let sub = playerState.currentPlayable?.subtitle,
                 !sub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             {
-                Text(sub)
-                    .broadcastFont(subtitleStyle)
+                BroadcastLabel(sub, subtitleStyle)
                     .foregroundStyle(.white.opacity(prefersHighContrast ? 1 : 0.8))
                     .lineLimit(1)
             }
@@ -3000,15 +2998,13 @@ struct PlayerInfoSheet: View {
             )
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text(playable?.title ?? "")
-                    .broadcastFont(.title3, weight: .bold)
+                BroadcastLabel(playable?.title ?? "", .title3, weight: .bold)
                     .textSelection(.enabled)
 
                 if let sub = playable?.subtitle,
                     !sub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 {
-                    Text(sub)
-                        .broadcastFont(.subheadline)
+                    BroadcastLabel(sub, .subheadline)
                         .textSelection(.enabled)
                 }
             }

@@ -36,7 +36,9 @@
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
                 .joined(separator: " ")
-            return normalized.isEmpty ? nil : normalized
+            guard !normalized.isEmpty else { return nil }
+            // ウィンドウに渡す文字列と、標準タイトルバーのラベルを照合する文字列を揃える。
+            return BroadcastString(normalized).withoutSymbolVariationSelectors
         }
     }
 

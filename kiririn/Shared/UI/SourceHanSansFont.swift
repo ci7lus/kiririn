@@ -1,3 +1,4 @@
+import ARIBStandardKit
 import CoreText
 import Foundation
 import SwiftUI
@@ -86,10 +87,19 @@ final class SourceHanSansFont {
                 (attribute as? SourceHanPlatformFont).map { $0 as CTFont } ?? defaultFont
             styled.addAttribute(.font, value: cascadingFont(from: nativeFont), range: range)
         }
+        let content = BroadcastString(value.string)
+        for range in content.symbolRanges {
+            let span = NSRange(range, in: content.value)
+            let base =
+                value.attribute(.font, at: span.location, effectiveRange: nil)
+                as? SourceHanPlatformFont
+            styled.addAttribute(
+                .font, value: font(matching: base.map { $0 as CTFont } ?? defaultFont), range: span)
+        }
         return styled
     }
 
-    private func font(matching nativeFont: CTFont) -> CTFont {
+    fileprivate func font(matching nativeFont: CTFont) -> CTFont {
         let traits = CTFontCopyTraits(nativeFont) as NSDictionary
         let nativeWeight = (traits[kCTFontWeightTrait] as? NSNumber)?.doubleValue ?? 0
         let anchors: [(CGFloat, CGFloat)] = [
@@ -156,28 +166,95 @@ final class SourceHanSansFont {
     }
 }
 
-private struct BroadcastFontModifier: ViewModifier {
-    @ScaledMetric private var size: CGFloat
-    private let weight: Font.Weight
+nonisolated struct BroadcastString: Sendable {
+    // 同梱のSource Han Sansに字形がない「⚿」だけは通常のフォールバックに任せる。
+    private static let symbols = String.aribBroadcastGlyphs.subtracting(
+        CharacterSet(charactersIn: "⚿"))
 
-    init(style: Font.TextStyle, weight: Font.Weight) {
-        _size = ScaledMetric(
-            wrappedValue: SourceHanSansFont.baseSize(style: style), relativeTo: style)
-        self.weight = weight
+    let value: String
+    let symbolRanges: [Range<String.Index>]
+
+    init(_ value: String) {
+        self.value = value
+        var ranges: [Range<String.Index>] = []
+        var start = value.startIndex
+        while let range = value.rangeOfCharacter(from: Self.symbols, range: start..<value.endIndex)
+        {
+            start = value.index(after: range.lowerBound)
+            ranges.append(range.lowerBound..<start)
+        }
+        symbolRanges = ranges
     }
 
-    func body(content: Content) -> some View {
-        let systemFont = SourceHanSansFont.systemFont(size: size, weight: weight)
-        let font = SourceHanSansFont.shared?.cascadingFont(from: systemFont) ?? systemFont
-        content.font(Font(font))
+    var withoutSymbolVariationSelectors: String {
+        var result = value
+        for range in symbolRanges.reversed() where hasVariationSelector(in: range) {
+            let selector = result.unicodeScalars.index(before: range.upperBound)
+            result.unicodeScalars.remove(at: selector)
+        }
+        return result
+    }
+
+    fileprivate func hasVariationSelector(in range: Range<String.Index>) -> Bool {
+        let last = value[range].unicodeScalars.last
+        return last == "\u{FE0F}" || last == "\u{FE0E}"
     }
 }
 
-extension View {
-    @MainActor func broadcastFont(
-        _ style: Font.TextStyle = .body,
-        weight: Font.Weight = .regular
-    ) -> some View {
-        modifier(BroadcastFontModifier(style: style, weight: weight))
+struct BroadcastFont {
+    let base: Font
+    let symbol: Font?
+
+    init(size: CGFloat, weight: Font.Weight) {
+        let system = SourceHanSansFont.systemFont(size: size, weight: weight)
+        let sourceHan = SourceHanSansFont.shared
+        base = Font(sourceHan?.cascadingFont(from: system) ?? system)
+        symbol = sourceHan.map { Font($0.font(matching: system)) }
+    }
+
+    func styled(_ content: BroadcastString, original: AttributedString? = nil) -> AttributedString {
+        var result = original ?? AttributedString(content.value)
+        guard let symbol else { return result }
+        // 放送記号に付いた異体字セレクタを取り除いても、後続の処理で使う位置がずれないよう末尾から処理する。
+        for range in content.symbolRanges.reversed() {
+            guard let span = Range(range, in: result) else { continue }
+            result[span].font = symbol
+            if content.hasVariationSelector(in: range) {
+                let selector = result.unicodeScalars.index(before: span.upperBound)
+                result.removeSubrange(selector..<span.upperBound)
+            }
+        }
+        return result
+    }
+
+    func text(_ content: BroadcastString, original: AttributedString? = nil) -> Text {
+        if content.symbolRanges.isEmpty, original == nil {
+            return Text(verbatim: content.value).font(base)
+        }
+        return Text(styled(content, original: original)).font(base)
+    }
+}
+
+struct BroadcastLabel: View {
+    @ScaledMetric private var size: CGFloat
+    private let weight: Font.Weight
+    private let content: BroadcastString
+    private var original: AttributedString?
+
+    init(_ value: String, _ style: Font.TextStyle = .body, weight: Font.Weight = .regular) {
+        _size = ScaledMetric(
+            wrappedValue: SourceHanSansFont.baseSize(style: style), relativeTo: style)
+        self.weight = weight
+        content = BroadcastString(value)
+    }
+
+    init(_ value: AttributedString, _ style: Font.TextStyle = .body, weight: Font.Weight = .regular)
+    {
+        self.init(String(value.characters), style, weight: weight)
+        original = value
+    }
+
+    var body: some View {
+        BroadcastFont(size: size, weight: weight).text(content, original: original)
     }
 }
