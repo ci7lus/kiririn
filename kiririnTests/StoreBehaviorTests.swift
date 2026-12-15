@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import OrderedCollections
 import Testing
 
 @testable import kiririn
@@ -313,6 +314,69 @@ struct StoreBehaviorTests {
 
         #expect(favoriteByKey["1-101"]?.displayOrder == 1)
         #expect(favoriteByKey["1-102"]?.displayOrder == 0)
+    }
+
+    @MainActor
+    @Test
+    func programSearchMatchesBroadcastLabelsAndPreservesLiteralGlyphs() async throws {
+        let store = CacheStore(databaseQueue: try DatabaseQueue())
+        var service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        service.name = "放送局🆬"
+        await store.cacheServices([service], serverId: service.serverId)
+
+        let now = Date()
+        let marked = Program(
+            id: "marked", serverId: service.serverId, eventId: nil, serviceId: 101, networkId: 1,
+            startAt: now, endAt: now.addingTimeInterval(60), duration: 60,
+            name: "🈑🈚🈛放送🆞🆧", desc: "㊙️情報🈀", extended: ["詳細": "⚿🆠"],
+            genres: [], updatedAt: nil)
+        let plain = Program(
+            id: "plain", serverId: service.serverId, eventId: nil, serviceId: 101, networkId: 1,
+            startAt: now.addingTimeInterval(60), endAt: now.addingTimeInterval(120), duration: 60,
+            name: "文字と4K", desc: nil, extended: nil, genres: [], updatedAt: nil)
+        await store.cachePrograms([marked, plain], serverId: service.serverId)
+
+        for query in ["🈑", "🆞", " 無料放送4khdr ", "秘情報ほか", "鍵5.1", "放送4", "khdr", "DR", "ほか"] {
+            let results = await store.searchPrograms(query: query)
+            #expect(results.map(\.name) == [marked.name], "query = \(query)")
+        }
+        for query in ["字", "4K", "放送局vod", "OD", "局vo"] {
+            let results = await store.searchPrograms(query: query)
+            #expect(results.map(\.id) == [plain.id, marked.id], "query = \(query)")
+        }
+        let limited = await store.searchPrograms(query: "字", limit: 1)
+        #expect(limited.map(\.id) == [plain.id])
+        for query in ["%", "_", "\\", " "] {
+            let results = await store.searchPrograms(query: query)
+            #expect(results.isEmpty)
+        }
+    }
+
+    @MainActor
+    @Test
+    func programSearchIgnoresSupersededPrograms() async throws {
+        let queue = try DatabaseQueue()
+        let store = CacheStore(databaseQueue: queue)
+        let service = makeService(networkId: 1, transportStreamId: nil, serviceId: 101)
+        await store.cacheServices([service], serverId: service.serverId)
+        let now = Date()
+        let previous = Program(
+            id: "old", serverId: service.serverId, eventId: nil, serviceId: 101, networkId: 1,
+            startAt: now, endAt: now.addingTimeInterval(60), duration: 60,
+            name: "旧番組🈑", desc: nil, extended: nil, genres: [], updatedAt: now)
+        try await queue.write { db in
+            try previous.insert(db)
+            var latest = previous
+            latest.id = "new"
+            latest.updatedAt = now.addingTimeInterval(1)
+            latest.name = "新番組🆞"
+            try latest.insert(db)
+        }
+
+        let old = await store.searchPrograms(query: "字")
+        #expect(old.isEmpty)
+        let current = await store.searchPrograms(query: "番組")
+        #expect(current.map(\.id) == ["new"])
     }
 
     @MainActor

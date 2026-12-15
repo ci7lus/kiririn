@@ -408,27 +408,24 @@ struct ServiceListView: View {
     }
 
     private func matchesSearch(
-        service: TVService, program: Program?, nextProgram: Program?, keyword: String
+        service: TVService, program: Program?, nextProgram: Program?, keyword: ProgramSearchKeyword
     ) -> Bool {
         guard !keyword.isEmpty else { return true }
 
-        if service.name.normalizedForJapaneseSearch().contains(keyword) {
+        if keyword.matches(service.name) {
             return true
         }
 
         for candidate in [program, nextProgram] {
             guard let candidate else { continue }
-            if candidate.name.normalizedForJapaneseSearch().contains(keyword) {
+            if keyword.matches(candidate.name) {
                 return true
             }
-            if let desc = candidate.desc, desc.normalizedForJapaneseSearch().contains(keyword) {
+            if let desc = candidate.desc, keyword.matches(desc) {
                 return true
             }
-            if let extended = candidate.extended {
-                for value in extended.values
-                where value.normalizedForJapaneseSearch().contains(keyword) {
-                    return true
-                }
+            if candidate.extended?.values.contains(where: keyword.matches) == true {
+                return true
             }
         }
         return false
@@ -516,7 +513,7 @@ struct ServiceListView: View {
             )
         }
 
-        let keyword = viewModel.searchText.normalizedForJapaneseSearch()
+        let keyword = ProgramSearchKeyword(viewModel.searchText)
         let currentServices = sortedServices
         let favoriteServices = currentServices.filter { $0.favoritedAt != nil }
         let grouped = Dictionary(grouping: currentServices) { $0.channel?.type ?? "その他" }

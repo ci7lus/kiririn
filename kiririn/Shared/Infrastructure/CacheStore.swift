@@ -1,3 +1,4 @@
+import ARIBStandardKit
 import CoreGraphics
 import Foundation
 import GRDB
@@ -391,42 +392,49 @@ class CacheStore {
             .replacingOccurrences(of: "%", with: "\\%")
             .replacingOccurrences(of: "_", with: "\\_")
         let pattern = "%\(escaped)%"
+        let glyphs = trimmed.aribSearchGlyphCandidates
 
         do {
             return try await dbQueue.read { db in
+                var arguments: StatementArguments = ["pattern": pattern, "limit": limit]
+                if !glyphs.isEmpty {
+                    // Swiftでの変換は、検索語に関係する放送記号がある項目だけに限る。
+                    arguments += ["glyphs": glyphs.count == 1 ? "*\(glyphs)*" : "*[\(glyphs)]*"]
+                    db.add(
+                        function: DatabaseFunction("arib_text", argumentCount: 1, pure: true) {
+                            String.fromDatabaseValue($0[0])?.replacingARIBGlyphsForSearch()
+                        })
+                }
+                let matches = ["p.name", "p.desc", "p.extended", "s.name"].map { column -> String in
+                    let raw = "\(column) LIKE :pattern ESCAPE '\\'"
+                    guard !glyphs.isEmpty else { return raw }
+                    return """
+                        \(raw) OR (\(column) GLOB :glyphs AND arib_text(\(column)) LIKE :pattern ESCAPE '\\')
+                        """
+                }.joined(separator: " OR ")
+                // 同じ放送枠の最新版は既存のインデックスで確認し、全番組の並べ替えを避ける。
                 let sql = """
                     SELECT p.*
-                    FROM (
-                        SELECT *,
-                               ROW_NUMBER() OVER (
-                                   PARTITION BY serverId, serviceId, networkId, startAt
-                                   ORDER BY updatedAt DESC
-                               ) AS rn
-                        FROM program
-                    ) p
+                    FROM program p
                     INNER JOIN service s
                         ON s.serverId = p.serverId
                        AND s.serviceId = p.serviceId
                        AND s.networkId = p.networkId
-                    WHERE p.rn = 1
-                      AND (
-                            p.name LIKE :pattern ESCAPE '\\'
-                         OR p.desc LIKE :pattern ESCAPE '\\'
-                         OR p.extended LIKE :pattern ESCAPE '\\'
-                         OR s.name LIKE :pattern ESCAPE '\\'
+                    WHERE (\(matches))
+                      AND p.rowid = (
+                          SELECT latest.rowid FROM program latest
+                          WHERE latest.serverId = p.serverId
+                            AND latest.serviceId = p.serviceId
+                            AND latest.networkId = p.networkId
+                            AND latest.startAt = p.startAt
+                          ORDER BY latest.updatedAt DESC, latest.rowid ASC
+                          LIMIT 1
                       )
                     ORDER BY p.startAt DESC, s.name ASC
                     LIMIT :limit
                     """
 
-                return try Program.fetchAll(
-                    db,
-                    sql: sql,
-                    arguments: StatementArguments([
-                        "pattern": pattern,
-                        "limit": limit,
-                    ])
-                )
+                return try Program.fetchAll(db, sql: sql, arguments: arguments)
             }
         } catch {
             reportDatabaseFailureIfNeeded(operation: "search programs", error: error)

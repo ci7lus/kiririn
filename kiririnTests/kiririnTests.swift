@@ -61,6 +61,29 @@ struct KiririnTests {
         #expect(fallbackSelection == options.first)
     }
 
+    @Test func broadcastSearchExpandsAllLabelsWithoutChangingOtherText() {
+        let glyphs = "🅊🄿🅌🅆🅋🈐🈑🈒🈓🅂🈔🈕🈖🅍🄱🄽🈗🈘🈙🈚🈛⚿🈜🈝🈞🈟🈠🈡🈢🈣🈤🈥🅎㊙🈀🆛🆜🆝🆞🆟🆠🆡🆢🆣🆤🆥🆦🆧🆨🆩🆪🆫🆬"
+        let labels =
+            "HV P SD W MV 手 字 双 デ S 二 多 解 SS B N 天 交 映 無 料 鍵 前 後 再 新 初 終 生 販 声 吹 PPV 秘 ほか "
+            + "3D 2ndScr 2K 4K 8K 5.1 7.1 22.2 60P 120P d HC HDR Hi-Res Lossless SHV UHD VOD"
+        #expect(
+            glyphs.map(String.init).joined(separator: " ").replacingARIBGlyphsForSearch() == labels)
+        for (glyph, label) in zip(glyphs, labels.split(separator: " ")) {
+            #expect(String(label).aribSearchGlyphCandidates.contains(glyph))
+            #expect(String(glyph).aribSearchGlyphCandidates.isEmpty)
+        }
+        #expect("DR放送".aribSearchGlyphCandidates.contains("🆧"))
+        #expect("ニュース".aribSearchGlyphCandidates.isEmpty)
+        #expect("☀️㊙️🈚︎🈛".replacingARIBGlyphsForSearch() == "☀️秘無料")
+    }
+
+    @Test @MainActor func serviceListSearchMatchesLabelsAndKeepsLiteralGlyphs() {
+        #expect(ProgramSearchKeyword(" ４ｋhdr ").matches("映画🆞🆧"))
+        #expect(ProgramSearchKeyword("無料").matches("🈚🈛放送"))
+        #expect(ProgramSearchKeyword("🈑").matches("番組🈑"))
+        #expect(!ProgramSearchKeyword("🈑").matches("文字"))
+    }
+
     @Test func replacingARIBEnclosedGlyphsForDisplayMapsKnownBroadcastMarks() {
         let source = "🈑字幕🈔音声🆞🆧⚿㊙🈀🆬"
 
