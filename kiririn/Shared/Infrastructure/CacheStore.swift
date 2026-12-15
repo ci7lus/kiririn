@@ -1,3 +1,4 @@
+import ARIBStandardKit
 import CoreGraphics
 import Foundation
 import GRDB
@@ -18,6 +19,35 @@ struct CacheDatabaseFailureFeedback: Identifiable, Equatable {
 
 private enum CacheStoreError: Error {
     case persistentDatabaseInitializationFailed
+}
+
+extension String {
+    fileprivate nonisolated var foldedForProgramSearch: String {
+        // SQLiteのLIKEで「ド」と半角カナから変換された「ト＋濁点」を同じ文字として比較する。
+        folding(options: .widthInsensitive, locale: Locale(identifier: "ja_JP"))
+            .precomposedStringWithCanonicalMapping
+    }
+
+    fileprivate nonisolated var programSearchPattern: String {
+        let escaped =
+            replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        return "%\(escaped)%"
+    }
+
+    /// SQLiteのLIKEでは半角英字だけ大文字と小文字が区別されない。
+    fileprivate nonisolated var programSearchWidthVariants: [String] {
+        guard let character = first(where: { $0.isASCII && ($0.isLetter || $0.isNumber) }),
+            let wide = String(character).applyingTransform(.fullwidthToHalfwidth, reverse: true)
+        else { return [] }
+        if character.isNumber { return [String(character), wide] }
+        return [String(character), wide.uppercased(), wide.lowercased()]
+    }
+
+    fileprivate nonisolated var programSearchGlyphPattern: String {
+        count == 1 ? "*\(self)*" : "*[\(self)]*"
+    }
 }
 
 @Observable
@@ -342,38 +372,67 @@ class CacheStore {
         }
     }
 
-    func loadCachedPrograms(from: Date? = nil, until date: Date) async -> [Program] {
+    /// 同じチャンネルのサービスは優先順で受け取り、補完した番組にも表示中のチャンネル名を使う。
+    private nonisolated struct ProgramQuery {
+        let channels: String
+        var arguments: StatementArguments
+
+        init(services: [TVService]) {
+            var arguments = StatementArguments()
+            let groups = Dictionary(grouping: services, by: \.unifiedServiceKey)
+            let rows = groups.values.map { variants in
+                let service = variants[0]
+                arguments += [service.serviceId, service.networkId, service.name]
+                arguments += StatementArguments(variants.map(\.serverId))
+                return "(?, ?, ?, json_array(\(databaseQuestionMarks(count: variants.count))))"
+            }
+            self.arguments = arguments
+            channels = """
+                channels(serviceId, networkId, name, serverIds) AS MATERIALIZED (
+                    VALUES \(rows.joined(separator: ", "))
+                )
+                """
+        }
+
+        // 同じ放送枠で優先順位が最も高いサーバーを選び、その中で保存日時とIDを比較する。
+        // 検索語や終了時刻で候補を絞る前の全番組から選ぶ。
+        static let isPreferred = """
+            p.rowid = (
+                SELECT candidate.rowid
+                FROM program candidate
+                JOIN json_each(s.serverIds) source ON source.value = candidate.serverId
+                WHERE candidate.serviceId = p.serviceId
+                  AND candidate.networkId = p.networkId
+                  AND candidate.startAt = p.startAt
+                ORDER BY source.key, candidate.updatedAt DESC, candidate.id ASC
+                LIMIT 1
+            )
+            """
+    }
+
+    func loadCachedPrograms(
+        for services: [TVService], from: Date? = nil, until date: Date
+    ) async -> [Program] {
+        guard !services.isEmpty else { return [] }
         do {
             return try await dbQueue.read { db in
-                var sql = """
-                    SELECT * FROM (
-                        SELECT *, ROW_NUMBER() OVER (PARTITION BY serviceId, networkId, startAt ORDER BY updatedAt DESC, id ASC) as rn
-                        FROM program
-                    ) WHERE rn = 1
-                    """
-
-                if from != nil {
-                    sql = """
-                        SELECT * FROM (
-                            SELECT *, ROW_NUMBER() OVER (PARTITION BY serviceId, networkId, startAt ORDER BY updatedAt DESC, id ASC) as rn
-                            FROM program
-                            WHERE (startAt >= :from AND startAt < :until)
-                               OR (endAt > :from AND startAt < :from)
-                               OR (duration = 0 AND startAt >= :from AND startAt < :until)
-                        ) WHERE rn = 1
-                        """
+                var selection = ProgramQuery(services: services)
+                selection.arguments += ["until": date]
+                let timeRange: String
+                if let from {
+                    selection.arguments += ["from": from]
+                    timeRange = "p.startAt < :until AND (p.startAt >= :from OR p.endAt > :from)"
                 } else {
-                    sql = """
-                        SELECT * FROM (
-                            SELECT *, ROW_NUMBER() OVER (PARTITION BY serviceId, networkId, startAt ORDER BY updatedAt DESC, id ASC) as rn
-                            FROM program
-                            WHERE startAt < :until OR duration = 0
-                        ) WHERE rn = 1
-                        """
+                    timeRange = "(p.startAt < :until OR p.duration = 0)"
                 }
-
-                return try Program.fetchAll(
-                    db, sql: sql, arguments: StatementArguments(["from": from, "until": date]))
+                let sql = """
+                    WITH \(selection.channels)
+                    SELECT p.*
+                    FROM channels s
+                    JOIN program p ON p.serviceId = s.serviceId AND p.networkId = s.networkId
+                    WHERE \(timeRange) AND \(ProgramQuery.isPreferred)
+                    """
+                return try Program.fetchAll(db, sql: sql, arguments: selection.arguments)
             }
         } catch {
             reportDatabaseFailureIfNeeded(operation: "load cached programs", error: error)
@@ -381,57 +440,129 @@ class CacheStore {
         }
     }
 
-    func searchPrograms(query: String, limit: Int = 200) async -> [Program] {
+    func searchPrograms(query: String, services: [TVService], limit: Int = 200) async -> [Program] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        let escaped =
-            trimmed
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_")
-        let pattern = "%\(escaped)%"
+        guard !trimmed.isEmpty, !services.isEmpty else { return [] }
 
         do {
             return try await dbQueue.read { db in
+                var selection = ProgramQuery(services: services)
+                selection.arguments += ["limit": limit]
+                let matches = Self.programSearchConditions(
+                    query: trimmed, in: db, arguments: &selection.arguments)
+                // チャンネル名の一致判定は番組と結合する前にチャンネルごとに1回だけ実行する。
                 let sql = """
+                    WITH \(selection.channels),
+                    searchChannels AS MATERIALIZED (
+                        SELECT *, CASE WHEN \(matches.channel) THEN 1 ELSE 0 END AS nameMatches
+                        FROM channels
+                    )
                     SELECT p.*
-                    FROM (
-                        SELECT *,
-                               ROW_NUMBER() OVER (
-                                   PARTITION BY serverId, serviceId, networkId, startAt
-                                   ORDER BY updatedAt DESC
-                               ) AS rn
-                        FROM program
-                    ) p
-                    INNER JOIN service s
-                        ON s.serverId = p.serverId
-                       AND s.serviceId = p.serviceId
-                       AND s.networkId = p.networkId
-                    WHERE p.rn = 1
-                      AND (
-                            p.name LIKE :pattern ESCAPE '\\'
-                         OR p.desc LIKE :pattern ESCAPE '\\'
-                         OR p.extended LIKE :pattern ESCAPE '\\'
-                         OR s.name LIKE :pattern ESCAPE '\\'
-                      )
-                    ORDER BY p.startAt DESC, s.name ASC
+                    FROM searchChannels s
+                    JOIN program p ON p.serviceId = s.serviceId AND p.networkId = s.networkId
+                    WHERE (s.nameMatches OR \(matches.program)) AND \(ProgramQuery.isPreferred)
+                    ORDER BY p.startAt DESC, s.name ASC, p.id ASC
                     LIMIT :limit
                     """
 
-                return try Program.fetchAll(
-                    db,
-                    sql: sql,
-                    arguments: StatementArguments([
-                        "pattern": pattern,
-                        "limit": limit,
-                    ])
-                )
+                return try Program.fetchAll(db, sql: sql, arguments: selection.arguments)
             }
         } catch {
             reportDatabaseFailureIfNeeded(operation: "search programs", error: error)
             return []
         }
+    }
+
+    // 半角カナ・半角記号と、分離した濁点・半濁点。保存時と検索時で同じ範囲を使う。
+    private nonisolated static let kanaVariantPattern = "*[\u{FF61}-\u{FF9F}\u{3099}\u{309A}]*"
+
+    private nonisolated static func programSearchConditions(
+        query: String, in db: Database, arguments: inout StatementArguments
+    ) -> (channel: String, program: String) {
+        let folded = query.foldedForProgramSearch
+        let includeOriginal = !folded.utf8.elementsEqual(query.utf8)
+        var glyphs = folded.aribSearchGlyphCandidates
+        let widthVariants = folded.programSearchWidthVariants
+        let expandGlyphs = !glyphs.isEmpty
+        // 絞り込みに使う英数字は、通常の文字か、その文字を含む放送記号で現れる。
+        if let character = widthVariants.first, expandGlyphs {
+            let matching = character.aribSearchGlyphCandidates
+            glyphs = glyphs.filter { matching.contains($0) }
+        }
+        // 「4K」に対する「🆞」など、記号だけで一致する場合は文字列全体の変換を省く。
+        let lowercase = folded.lowercased()
+        let direct = glyphs.filter {
+            String($0).replacingARIBGlyphsForSearch().lowercased().contains(lowercase)
+        }
+        glyphs.removeAll { direct.contains($0) }
+        let singleCharacter = folded.count == 1
+        let variants = widthVariants.dropFirst(singleCharacter ? 1 : 0)
+        // 英数字で候補を絞れない場合は、半角カナや分離した濁点・半濁点も変換する。
+        let checkKana =
+            widthVariants.isEmpty
+            && folded.unicodeScalars.contains {
+                (0x3040...0x30FF).contains($0.value)
+            }
+        let needsConversion =
+            checkKana || (!singleCharacter && (!glyphs.isEmpty || !variants.isEmpty))
+
+        arguments += ["pattern": folded.programSearchPattern]
+        if includeOriginal {
+            arguments += ["raw": query.programSearchPattern]
+        }
+        if !direct.isEmpty {
+            arguments += ["direct": direct.programSearchGlyphPattern]
+        }
+        if !glyphs.isEmpty {
+            arguments += ["glyphs": glyphs.programSearchGlyphPattern]
+        }
+        if checkKana {
+            arguments += ["kana": kanaVariantPattern]
+        }
+        for (index, variant) in variants.enumerated() {
+            arguments += ["variant\(index)": "%\(variant)%"]
+        }
+        if needsConversion {
+            db.add(
+                function: DatabaseFunction("program_text", argumentCount: 1, pure: true) {
+                    guard let raw = String.fromDatabaseValue($0[0]) else { return nil }
+                    let value = expandGlyphs ? raw.replacingARIBGlyphsForSearch() : raw
+                    return value.foldedForProgramSearch
+                })
+        }
+        func matches(_ column: String, isChannelName: Bool = false) -> String {
+            var condition = "\(column) LIKE :pattern ESCAPE '\\'"
+            if includeOriginal {
+                condition += " OR \(column) LIKE :raw ESCAPE '\\'"
+            }
+            if !direct.isEmpty {
+                condition += " OR \(column) GLOB :direct"
+            }
+            var candidates = variants.enumerated().map { index, _ in
+                "\(column) LIKE :variant\(index)"
+            }
+            if !glyphs.isEmpty {
+                candidates.append("\(column) GLOB :glyphs")
+            }
+            if checkKana {
+                let kana = "\(column) GLOB :kana"
+                candidates.append(isChannelName ? kana : "(p.needsKanaNormalization AND \(kana))")
+            }
+            if !candidates.isEmpty {
+                let check = candidates.joined(separator: " OR ")
+                // 英数字1文字は幅違いの候補に含まれる時点で一致する。
+                condition +=
+                    needsConversion
+                    ? " OR ((\(check)) AND program_text(\(column)) LIKE :pattern ESCAPE '\\')"
+                    : " OR (\(check))"
+            }
+            return condition
+        }
+        return (
+            channel: matches("name", isChannelName: true),
+            program: ["p.name", "p.desc", "p.extended"].map { matches($0) }.joined(
+                separator: " OR ")
+        )
     }
 
     func cacheLogos(_ serviceLogos: [TVServiceLogo]) async {
@@ -619,9 +750,7 @@ class CacheStore {
         for services: [TVService],
         at date: Date = Date()
     ) async -> ProgramDisplaySnapshot {
-        let serviceKeys = Set(
-            services.map { ProgramServiceKey(serviceId: $0.serviceId, networkId: $0.networkId) })
-        guard !serviceKeys.isEmpty else { return .empty }
+        guard !services.isEmpty else { return .empty }
 
         let signpostID = OSSignpostID(log: cacheStorePerformanceLog)
         os_signpost(
@@ -639,73 +768,40 @@ class CacheStore {
             )
         }
 
-        let sortedServiceKeys = serviceKeys.sorted {
-            if $0.networkId != $1.networkId { return $0.networkId < $1.networkId }
-            return $0.serviceId < $1.serviceId
-        }
-        var arguments: [String: (any DatabaseValueConvertible)?] = ["now": date]
-        let requestedValues = sortedServiceKeys.enumerated().map { index, key -> String in
-            arguments["serviceId\(index)"] = key.serviceId
-            arguments["networkId\(index)"] = key.networkId
-            return "(:serviceId\(index), :networkId\(index))"
-        }.joined(separator: ", ")
-        let statementArguments = StatementArguments(arguments)
-
         do {
             let programs = try await dbQueue.read { db in
-                let sql: String = """
-                    WITH requested(serviceId, networkId) AS MATERIALIZED (
-                        VALUES \(requestedValues)
-                    ),
+                var selection = ProgramQuery(services: services)
+                selection.arguments += ["now": date]
+                let sql = """
+                    WITH \(selection.channels),
                     selected(rowid) AS MATERIALIZED (
                         SELECT (
-                            SELECT latest.rowid
-                            FROM program latest
-                            WHERE latest.serviceId = s.serviceId
-                              AND latest.networkId = s.networkId
-                              AND latest.startAt = (
-                                  SELECT MIN(candidateStart)
-                                  FROM (
-                                      SELECT MIN(p.startAt) AS candidateStart
-                                      FROM program p INDEXED BY index_program_on_serviceId_networkId_endAt_startAt
-                                      WHERE p.serviceId = s.serviceId
-                                        AND p.networkId = s.networkId
-                                        AND p.startAt < :now
-                                        AND p.endAt > :now
-                                      UNION ALL
-                                      SELECT MIN(p.startAt) AS candidateStart
-                                      FROM program p INDEXED BY index_program_on_serviceId_networkId_zeroDuration_startAt
-                                      WHERE p.serviceId = s.serviceId
-                                        AND p.networkId = s.networkId
-                                        AND p.startAt < :now
-                                        AND p.duration = 0
-                                  )
-                              )
-                              AND latest.startAt < :now
-                              AND (latest.endAt > :now OR latest.duration = 0)
-                            ORDER BY latest.updatedAt DESC, latest.rowid DESC
+                            SELECT p.rowid
+                            FROM program p
+                            WHERE p.serviceId = s.serviceId AND p.networkId = s.networkId
+                              AND p.startAt < :now AND (p.endAt > :now OR p.duration = 0)
+                              AND \(ProgramQuery.isPreferred)
+                            ORDER BY p.startAt
                             LIMIT 1
                         )
-                        FROM requested s
+                        FROM channels s
                         UNION ALL
                         SELECT (
                             SELECT p.rowid
                             FROM program p
-                            WHERE p.serviceId = s.serviceId
-                              AND p.networkId = s.networkId
+                            WHERE p.serviceId = s.serviceId AND p.networkId = s.networkId
                               AND p.startAt >= :now
-                            ORDER BY p.startAt ASC, p.updatedAt DESC, p.rowid DESC
+                              AND \(ProgramQuery.isPreferred)
+                            ORDER BY p.startAt
                             LIMIT 1
                         )
-                        FROM requested s
+                        FROM channels s
                     )
                     SELECT p.*
                     FROM selected s
                     INNER JOIN program p ON p.rowid = s.rowid
-                    WHERE s.rowid IS NOT NULL
                     """
-                return try Program.fetchAll(
-                    db, sql: sql, arguments: statementArguments)
+                return try Program.fetchAll(db, sql: sql, arguments: selection.arguments)
             }
 
             var currentPrograms: [ProgramServiceKey: Program] = [:]
@@ -1046,7 +1142,7 @@ extension CacheStore {
         return try DatabaseQueue(path: databaseURL.path)
     }
 
-    fileprivate static var migrator: DatabaseMigrator {
+    static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
 
         migrator.registerMigration("init-20260508") { db in
@@ -1171,6 +1267,37 @@ extension CacheStore {
                     WHERE duration = 0
                     """)
             try db.drop(index: "index_program_on_serviceId_networkId_startAt")
+        }
+
+        migrator.registerMigration("program-kana-normalization-20261215") { db in
+            func containsKanaVariant(_ prefix: String) -> String {
+                ["name", "desc", "extended"].map {
+                    "\(prefix)\($0) GLOB '\(Self.kanaVariantPattern)'"
+                }.joined(separator: " OR ")
+            }
+            // キャッシュの差し替えではINSERT OR REPLACEが使われる。
+            // 通常の番組は初期値のままにして、変換が必要な行だけを書き換える。
+            try db.execute(
+                sql: """
+                    ALTER TABLE program ADD COLUMN needsKanaNormalization INTEGER NOT NULL DEFAULT 0;
+                    UPDATE program SET needsKanaNormalization = 1
+                    WHERE \(containsKanaVariant(""));
+
+                    CREATE TRIGGER program_kana_after_insert
+                    AFTER INSERT ON program
+                    WHEN \(containsKanaVariant("NEW."))
+                    BEGIN
+                        UPDATE program SET needsKanaNormalization = 1 WHERE rowid = NEW.rowid;
+                    END;
+
+                    CREATE TRIGGER program_kana_after_update
+                    AFTER UPDATE OF name, desc, extended ON program
+                    BEGIN
+                        UPDATE program SET needsKanaNormalization =
+                            CASE WHEN \(containsKanaVariant("NEW.")) THEN 1 ELSE 0 END
+                        WHERE rowid = NEW.rowid;
+                    END;
+                    """)
         }
 
         return migrator

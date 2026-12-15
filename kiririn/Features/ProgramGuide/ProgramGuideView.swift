@@ -32,16 +32,14 @@ struct ProgramGuideView: View {
     nonisolated private struct ProgramReloadRequest: Equatable, Sendable {
         let isCacheReady: Bool
         let services: [TVService]
-        let servicesRevision: Int
-        let catalogRevision: Int
+        let revision: ServerManager.ProgramRevision
         let start: Date
         let end: Date
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.isCacheReady == rhs.isCacheReady
                 && lhs.services.map(\.contentSnapshot) == rhs.services.map(\.contentSnapshot)
-                && lhs.servicesRevision == rhs.servicesRevision
-                && lhs.catalogRevision == rhs.catalogRevision
+                && lhs.revision == rhs.revision
                 && lhs.start == rhs.start
                 && lhs.end == rhs.end
         }
@@ -140,8 +138,7 @@ struct ProgramGuideView: View {
         return ProgramReloadRequest(
             isCacheReady: manager.isCacheReady,
             services: manager.services,
-            servicesRevision: manager.playbackCandidatesRevision,
-            catalogRevision: manager.programCatalogRevision,
+            revision: manager.programRevision,
             start: timelineStart,
             end: timelineEnd
         )

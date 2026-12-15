@@ -149,6 +149,13 @@ class ServerManager {
     var services: [TVService] = []
     private(set) var playbackCandidatesRevision = 0
     var programCatalogRevision: Int { cacheStore?.programCatalogRevision ?? 0 }
+    nonisolated struct ProgramRevision: Equatable, Sendable {
+        let services: Int
+        let catalog: Int
+    }
+    var programRevision: ProgramRevision {
+        ProgramRevision(services: playbackCandidatesRevision, catalog: programCatalogRevision)
+    }
     var logos: [TVServiceLogo] = [] {
         didSet {
             rebuildLogoCache()
@@ -1398,11 +1405,23 @@ class ServerManager {
         return await cacheStore.fetchNextProgram(for: service, currentProgram: currentProgram)
     }
 
+    private func programSources(for requested: [TVService]) -> [TVService] {
+        let preferred = Dictionary(
+            uniqueKeysWithValues: services.map { ($0.unifiedServiceKey, $0) })
+        return requested.flatMap { service in
+            if let primary = preferred[service.unifiedServiceKey] {
+                return candidateServices(for: primary)
+            }
+            // 接続エラーで番組表から外れたチャンネルも、一覧には再接続用に表示される。
+            return serviceListCandidateServices(for: service)
+        }
+    }
+
     func fetchProgramDisplaySnapshot(
         for services: [TVService],
         at date: Date = Date()
     ) async -> ProgramDisplaySnapshot {
-        await cacheStore.fetchProgramDisplaySnapshot(for: services, at: date)
+        await cacheStore.fetchProgramDisplaySnapshot(for: programSources(for: services), at: date)
     }
 
     func fetchPlayerSchedulePrograms(
@@ -1413,10 +1432,12 @@ class ServerManager {
     }
 
     func fetchCachedPrograms(from: Date? = nil, until date: Date) async -> [Program] {
-        await cacheStore.loadCachedPrograms(from: from, until: date)
+        await cacheStore.loadCachedPrograms(
+            for: programSources(for: services), from: from, until: date)
     }
 
     func searchCachedPrograms(query: String, limit: Int = 200) async -> [Program] {
-        await cacheStore.searchPrograms(query: query, limit: limit)
+        await cacheStore.searchPrograms(
+            query: query, services: programSources(for: services), limit: limit)
     }
 }

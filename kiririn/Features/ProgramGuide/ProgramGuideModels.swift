@@ -24,4 +24,14 @@ struct ProgramSearchResult: Identifiable {
     let service: TVService
 
     var id: String { "\(service.id)-\(program.id)" }
+
+    static func results(for programs: [Program], services: [TVService]) -> [Self] {
+        let byChannel = Dictionary(
+            uniqueKeysWithValues: services.map { ($0.unifiedServiceKey, $0) })
+        return programs.compactMap { program in
+            let key = "\(program.networkId)-\(program.serviceId)"
+            guard let service = byChannel[key] else { return nil }
+            return Self(program: program, service: service)
+        }
+    }
 }
