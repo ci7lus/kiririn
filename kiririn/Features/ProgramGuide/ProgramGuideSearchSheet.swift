@@ -1,6 +1,11 @@
 import SwiftUI
 
 struct ProgramGuideSearchSheetView: View {
+    private struct SearchRequest: Equatable {
+        let text: String
+        let revision: ServerManager.ProgramRevision
+    }
+
     let manager: ServerManager
     @Binding var sheetSearchText: String
     @Binding var searchQueryResults: [ProgramSearchResult]
@@ -51,7 +56,7 @@ struct ProgramGuideSearchSheetView: View {
                 .searchable(text: $sheetSearchText, prompt: "番組名 / チャンネル名")
                 .focused(searchFieldFocused)
             #endif
-            .task(id: sheetSearchText) {
+            .task(id: SearchRequest(text: sheetSearchText, revision: manager.programRevision)) {
                 await performDebouncedSearch()
             }
             .toolbar {
@@ -166,20 +171,10 @@ struct ProgramGuideSearchSheetView: View {
             return
         }
 
-        let servicesByCompositeKey = Dictionary(
-            uniqueKeysWithValues: manager.services.map { service in
-                ("\(service.serverId)-\(service.networkId)-\(service.serviceId)", service)
-            }
-        )
-
+        let services = manager.services
         let programs = await manager.searchCachedPrograms(query: query, limit: 200)
         guard !Task.isCancelled else { return }
-
-        searchQueryResults = programs.compactMap { program in
-            let key = "\(program.serverId)-\(program.networkId)-\(program.serviceId)"
-            guard let service = servicesByCompositeKey[key] else { return nil }
-            return ProgramSearchResult(program: program, service: service)
-        }
+        searchQueryResults = ProgramSearchResult.results(for: programs, services: services)
     }
 
     @ViewBuilder

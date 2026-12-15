@@ -136,7 +136,7 @@ struct ServiceListView: View {
             guard isTabActive, isReady else { return }
             triggerRebuild()
         }
-        .onChange(of: manager.serviceListServices) {
+        .onChange(of: manager.programRevision) {
             guard isTabActive else { return }
             triggerRebuild(after: serviceListRebuildDebounce)
         }
@@ -677,6 +677,7 @@ struct ServiceListView: View {
         }
 
         let expectedPlayableID = playerState.currentPlayable?.id
+        let revision = manager.programRevision
         let snapshotServices = servicesForProgramSnapshot()
         let snapshotServiceKeys = Set(snapshotServices.map { serviceKey(for: $0) })
         let snapshot = await manager.fetchProgramDisplaySnapshot(
@@ -685,6 +686,7 @@ struct ServiceListView: View {
         )
         guard !Task.isCancelled else { return }
         guard playerState.currentPlayable?.id == expectedPlayableID,
+            manager.programRevision == revision,
             Set(servicesForProgramSnapshot().map { serviceKey(for: $0) }) == snapshotServiceKeys
         else {
             await triggerRebuild().value

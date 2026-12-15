@@ -368,38 +368,67 @@ class CacheStore {
         }
     }
 
-    func loadCachedPrograms(from: Date? = nil, until date: Date) async -> [Program] {
+    /// 同じチャンネルのサービスは優先順で受け取り、補完した番組にも表示中のチャンネル名を使う。
+    private nonisolated struct ProgramQuery {
+        let channels: String
+        var arguments: StatementArguments
+
+        init(services: [TVService]) {
+            var arguments = StatementArguments()
+            let groups = Dictionary(grouping: services, by: \.unifiedServiceKey)
+            let rows = groups.values.map { variants in
+                let service = variants[0]
+                arguments += [service.serviceId, service.networkId, service.name]
+                arguments += StatementArguments(variants.map(\.serverId))
+                return "(?, ?, ?, json_array(\(databaseQuestionMarks(count: variants.count))))"
+            }
+            self.arguments = arguments
+            channels = """
+                channels(serviceId, networkId, name, serverIds) AS MATERIALIZED (
+                    VALUES \(rows.joined(separator: ", "))
+                )
+                """
+        }
+
+        // 同じ放送枠で優先順位が最も高いサーバーを選び、その中で保存日時とIDを比較する。
+        // 検索語や終了時刻で候補を絞る前の全番組から選ぶ。
+        static let isPreferred = """
+            p.rowid = (
+                SELECT candidate.rowid
+                FROM program candidate
+                JOIN json_each(s.serverIds) source ON source.value = candidate.serverId
+                WHERE candidate.serviceId = p.serviceId
+                  AND candidate.networkId = p.networkId
+                  AND candidate.startAt = p.startAt
+                ORDER BY source.key, candidate.updatedAt DESC, candidate.id ASC
+                LIMIT 1
+            )
+            """
+    }
+
+    func loadCachedPrograms(
+        for services: [TVService], from: Date? = nil, until date: Date
+    ) async -> [Program] {
+        guard !services.isEmpty else { return [] }
         do {
             return try await dbQueue.read { db in
-                var sql = """
-                    SELECT * FROM (
-                        SELECT *, ROW_NUMBER() OVER (PARTITION BY serviceId, networkId, startAt ORDER BY updatedAt DESC, id ASC) as rn
-                        FROM program
-                    ) WHERE rn = 1
-                    """
-
-                if from != nil {
-                    sql = """
-                        SELECT * FROM (
-                            SELECT *, ROW_NUMBER() OVER (PARTITION BY serviceId, networkId, startAt ORDER BY updatedAt DESC, id ASC) as rn
-                            FROM program
-                            WHERE (startAt >= :from AND startAt < :until)
-                               OR (endAt > :from AND startAt < :from)
-                               OR (duration = 0 AND startAt >= :from AND startAt < :until)
-                        ) WHERE rn = 1
-                        """
+                var selection = ProgramQuery(services: services)
+                selection.arguments += ["until": date]
+                let timeRange: String
+                if let from {
+                    selection.arguments += ["from": from]
+                    timeRange = "p.startAt < :until AND (p.startAt >= :from OR p.endAt > :from)"
                 } else {
-                    sql = """
-                        SELECT * FROM (
-                            SELECT *, ROW_NUMBER() OVER (PARTITION BY serviceId, networkId, startAt ORDER BY updatedAt DESC, id ASC) as rn
-                            FROM program
-                            WHERE startAt < :until OR duration = 0
-                        ) WHERE rn = 1
-                        """
+                    timeRange = "(p.startAt < :until OR p.duration = 0)"
                 }
-
-                return try Program.fetchAll(
-                    db, sql: sql, arguments: StatementArguments(["from": from, "until": date]))
+                let sql = """
+                    WITH \(selection.channels)
+                    SELECT p.*
+                    FROM channels s
+                    JOIN program p ON p.serviceId = s.serviceId AND p.networkId = s.networkId
+                    WHERE \(timeRange) AND \(ProgramQuery.isPreferred)
+                    """
+                return try Program.fetchAll(db, sql: sql, arguments: selection.arguments)
             }
         } catch {
             reportDatabaseFailureIfNeeded(operation: "load cached programs", error: error)
@@ -407,40 +436,27 @@ class CacheStore {
         }
     }
 
-    func searchPrograms(query: String, serviceIDs: [String], limit: Int = 200) async -> [Program] {
+    func searchPrograms(query: String, services: [TVService], limit: Int = 200) async -> [Program] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !serviceIDs.isEmpty else { return [] }
+        guard !trimmed.isEmpty, !services.isEmpty else { return [] }
 
         do {
             return try await dbQueue.read { db in
-                var arguments = StatementArguments(serviceIDs)
-                arguments += ["limit": limit]
+                var selection = ProgramQuery(services: services)
+                selection.arguments += ["limit": limit]
                 let matches = Self.programSearchCondition(
-                    query: trimmed, in: db, arguments: &arguments)
-                // 同じ放送枠の最新版は既存のインデックスで確認し、全番組の並べ替えを避ける。
+                    query: trimmed, in: db, arguments: &selection.arguments)
                 let sql = """
+                    WITH \(selection.channels)
                     SELECT p.*
-                    FROM program p
-                    INNER JOIN service s
-                        ON s.serverId = p.serverId
-                       AND s.serviceId = p.serviceId
-                       AND s.networkId = p.networkId
-                    WHERE s.id IN (\(databaseQuestionMarks(count: serviceIDs.count)))
-                      AND (\(matches))
-                      AND p.rowid = (
-                          SELECT latest.rowid FROM program latest
-                          WHERE latest.serverId = p.serverId
-                            AND latest.serviceId = p.serviceId
-                            AND latest.networkId = p.networkId
-                            AND latest.startAt = p.startAt
-                          ORDER BY latest.updatedAt DESC, latest.id ASC
-                          LIMIT 1
-                      )
-                    ORDER BY p.startAt DESC, s.name ASC
+                    FROM channels s
+                    JOIN program p ON p.serviceId = s.serviceId AND p.networkId = s.networkId
+                    WHERE (\(matches)) AND \(ProgramQuery.isPreferred)
+                    ORDER BY p.startAt DESC, s.name ASC, p.id ASC
                     LIMIT :limit
                     """
 
-                return try Program.fetchAll(db, sql: sql, arguments: arguments)
+                return try Program.fetchAll(db, sql: sql, arguments: selection.arguments)
             }
         } catch {
             reportDatabaseFailureIfNeeded(operation: "search programs", error: error)
@@ -691,9 +707,7 @@ class CacheStore {
         for services: [TVService],
         at date: Date = Date()
     ) async -> ProgramDisplaySnapshot {
-        let serviceKeys = Set(
-            services.map { ProgramServiceKey(serviceId: $0.serviceId, networkId: $0.networkId) })
-        guard !serviceKeys.isEmpty else { return .empty }
+        guard !services.isEmpty else { return .empty }
 
         let signpostID = OSSignpostID(log: cacheStorePerformanceLog)
         os_signpost(
@@ -711,73 +725,40 @@ class CacheStore {
             )
         }
 
-        let sortedServiceKeys = serviceKeys.sorted {
-            if $0.networkId != $1.networkId { return $0.networkId < $1.networkId }
-            return $0.serviceId < $1.serviceId
-        }
-        var arguments: [String: (any DatabaseValueConvertible)?] = ["now": date]
-        let requestedValues = sortedServiceKeys.enumerated().map { index, key -> String in
-            arguments["serviceId\(index)"] = key.serviceId
-            arguments["networkId\(index)"] = key.networkId
-            return "(:serviceId\(index), :networkId\(index))"
-        }.joined(separator: ", ")
-        let statementArguments = StatementArguments(arguments)
-
         do {
             let programs = try await dbQueue.read { db in
-                let sql: String = """
-                    WITH requested(serviceId, networkId) AS MATERIALIZED (
-                        VALUES \(requestedValues)
-                    ),
+                var selection = ProgramQuery(services: services)
+                selection.arguments += ["now": date]
+                let sql = """
+                    WITH \(selection.channels),
                     selected(rowid) AS MATERIALIZED (
                         SELECT (
-                            SELECT latest.rowid
-                            FROM program latest
-                            WHERE latest.serviceId = s.serviceId
-                              AND latest.networkId = s.networkId
-                              AND latest.startAt = (
-                                  SELECT MIN(candidateStart)
-                                  FROM (
-                                      SELECT MIN(p.startAt) AS candidateStart
-                                      FROM program p INDEXED BY index_program_on_serviceId_networkId_endAt_startAt
-                                      WHERE p.serviceId = s.serviceId
-                                        AND p.networkId = s.networkId
-                                        AND p.startAt < :now
-                                        AND p.endAt > :now
-                                      UNION ALL
-                                      SELECT MIN(p.startAt) AS candidateStart
-                                      FROM program p INDEXED BY index_program_on_serviceId_networkId_zeroDuration_startAt
-                                      WHERE p.serviceId = s.serviceId
-                                        AND p.networkId = s.networkId
-                                        AND p.startAt < :now
-                                        AND p.duration = 0
-                                  )
-                              )
-                              AND latest.startAt < :now
-                              AND (latest.endAt > :now OR latest.duration = 0)
-                            ORDER BY latest.updatedAt DESC, latest.rowid DESC
+                            SELECT p.rowid
+                            FROM program p
+                            WHERE p.serviceId = s.serviceId AND p.networkId = s.networkId
+                              AND p.startAt < :now AND (p.endAt > :now OR p.duration = 0)
+                              AND \(ProgramQuery.isPreferred)
+                            ORDER BY p.startAt
                             LIMIT 1
                         )
-                        FROM requested s
+                        FROM channels s
                         UNION ALL
                         SELECT (
                             SELECT p.rowid
                             FROM program p
-                            WHERE p.serviceId = s.serviceId
-                              AND p.networkId = s.networkId
+                            WHERE p.serviceId = s.serviceId AND p.networkId = s.networkId
                               AND p.startAt >= :now
-                            ORDER BY p.startAt ASC, p.updatedAt DESC, p.rowid DESC
+                              AND \(ProgramQuery.isPreferred)
+                            ORDER BY p.startAt
                             LIMIT 1
                         )
-                        FROM requested s
+                        FROM channels s
                     )
                     SELECT p.*
                     FROM selected s
                     INNER JOIN program p ON p.rowid = s.rowid
-                    WHERE s.rowid IS NOT NULL
                     """
-                return try Program.fetchAll(
-                    db, sql: sql, arguments: statementArguments)
+                return try Program.fetchAll(db, sql: sql, arguments: selection.arguments)
             }
 
             var currentPrograms: [ProgramServiceKey: Program] = [:]
