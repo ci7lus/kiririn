@@ -23,6 +23,9 @@
 		CEA761592FDC66F500C55CC4 /* ApkSignatureVerifierKit in Frameworks */ = {isa = PBXBuildFile; productRef = CEA761582FDC66F500C55CC4 /* ApkSignatureVerifierKit */; };
 		CEA7615E2FDC6B1C00C55CC4 /* ARIBStandardKit in Frameworks */ = {isa = PBXBuildFile; productRef = CEA7615D2FDC6B1C00C55CC4 /* ARIBStandardKit */; };
 		CEA761602FDD000000C55CC4 /* ApkSignatureVerifierKit in Embed Frameworks */ = {isa = PBXBuildFile; productRef = CEA761562FDC65F200C55CC4 /* ApkSignatureVerifierKit */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		CE9A401130D5000100FABC01 /* KiririnFormatReader.appex in Embed ExtensionKit Extensions */ = {isa = PBXBuildFile; fileRef = CE9A401230D5000100FABC01 /* KiririnFormatReader.appex */; platformFilters = (macos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		CE9A401330D5000100FABC01 /* KirinoMediaReader in Frameworks */ = {isa = PBXBuildFile; productRef = CE9A401430D5000100FABC01 /* KirinoMediaReader */; };
+		CE9A401530D5000100FABC01 /* MediaExtension.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CE9A401630D5000100FABC01 /* MediaExtension.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -54,6 +57,17 @@
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CE9A401930D5000100FABC01 /* Embed ExtensionKit Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(EXTENSIONS_FOLDER_PATH)";
+			dstSubfolderSpec = 16;
+			files = (
+				CE9A401130D5000100FABC01 /* KiririnFormatReader.appex in Embed ExtensionKit Extensions */,
+			);
+			name = "Embed ExtensionKit Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -61,6 +75,8 @@
 		105FC5892E9EAD3200EA8BCF /* kiririnTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = kiririnTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		105FC5932E9EAD3200EA8BCF /* kiririnUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = kiririnUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CE553ACC306FB3E0000C9093 /* kiririn.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text; path = kiririn.xctestplan; sourceTree = "<group>"; };
+		CE9A401230D5000100FABC01 /* KiririnFormatReader.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; path = KiririnFormatReader.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		CE9A401630D5000100FABC01 /* MediaExtension.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MediaExtension.framework; path = System/Library/Frameworks/MediaExtension.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -92,6 +108,13 @@
 			};
 			target = 105FC5792E9EAD3100EA8BCF /* kiririn */;
 		};
+		CE9A401A30D5000100FABC01 /* Exceptions for "KiririnFormatReader" folder in "KiririnFormatReader" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = CE9A401830D5000100FABC01 /* KiririnFormatReader */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -111,6 +134,14 @@
 		105FC5962E9EAD3200EA8BCF /* kiririnUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = kiririnUITests;
+			sourceTree = "<group>";
+		};
+		CE9A401B30D5000100FABC01 /* KiririnFormatReader */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				CE9A401A30D5000100FABC01 /* Exceptions for "KiririnFormatReader" folder in "KiririnFormatReader" target */,
+			);
+			path = KiririnFormatReader;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -152,6 +183,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CE9A401C30D5000100FABC01 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CE9A401330D5000100FABC01 /* KirinoMediaReader in Frameworks */,
+				CE9A401530D5000100FABC01 /* MediaExtension.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -160,8 +200,10 @@
 			children = (
 				CE553ACC306FB3E0000C9093 /* kiririn.xctestplan */,
 				105FC57C2E9EAD3100EA8BCF /* kiririn */,
+				CE9A401B30D5000100FABC01 /* KiririnFormatReader */,
 				105FC58C2E9EAD3200EA8BCF /* kiririnTests */,
 				105FC5962E9EAD3200EA8BCF /* kiririnUITests */,
+				CE9A401630D5000100FABC01 /* MediaExtension.framework */,
 				105FC57B2E9EAD3100EA8BCF /* Products */,
 			);
 			sourceTree = "<group>";
@@ -172,6 +214,7 @@
 				105FC57A2E9EAD3100EA8BCF /* kiririn.app */,
 				105FC5892E9EAD3200EA8BCF /* kiririnTests.xctest */,
 				105FC5932E9EAD3200EA8BCF /* kiririnUITests.xctest */,
+				CE9A401230D5000100FABC01 /* KiririnFormatReader.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -188,6 +231,7 @@
 				105FC5772E9EAD3100EA8BCF /* Frameworks */,
 				105FC5782E9EAD3100EA8BCF /* Resources */,
 				CE98D0EB2F6C663C006F92FF /* Embed Frameworks */,
+				CE9A401930D5000100FABC01 /* Embed ExtensionKit Extensions */,
 				CE4442852FB88B010092C2BF /* ShellScript */,
 			);
 			buildRules = (
@@ -265,6 +309,28 @@
 			productReference = 105FC5932E9EAD3200EA8BCF /* kiririnUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		CE9A401830D5000100FABC01 /* KiririnFormatReader */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CE9A401E30D5000100FABC01 /* Build configuration list for PBXNativeTarget "KiririnFormatReader" */;
+			buildPhases = (
+				CE9A401F30D5000100FABC01 /* Sources */,
+				CE9A401C30D5000100FABC01 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				CE9A401B30D5000100FABC01 /* KiririnFormatReader */,
+			);
+			name = KiririnFormatReader;
+			packageProductDependencies = (
+				CE9A401430D5000100FABC01 /* KirinoMediaReader */,
+			);
+			productName = KiririnFormatReader;
+			productReference = CE9A401230D5000100FABC01 /* KiririnFormatReader.appex */;
+			productType = "com.apple.product-type.extensionkit-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -320,6 +386,7 @@
 				105FC5792E9EAD3100EA8BCF /* kiririn */,
 				105FC5882E9EAD3200EA8BCF /* kiririnTests */,
 				105FC5922E9EAD3200EA8BCF /* kiririnUITests */,
+				CE9A401830D5000100FABC01 /* KiririnFormatReader */,
 			);
 		};
 /* End PBXProject section */
@@ -412,6 +479,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CE9A401F30D5000100FABC01 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -462,6 +536,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
@@ -486,6 +561,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2025 ci7lus";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.6;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.5.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -529,6 +605,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
@@ -547,6 +624,7 @@
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2025 ci7lus";
 				IPHONEOS_DEPLOYMENT_TARGET = 18.6;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.5.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -564,9 +642,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_ENTITLEMENTS = kiririn/kiririn.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
 				ENABLE_APP_SANDBOX = YES;
@@ -606,7 +682,6 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.4;
-				MARKETING_VERSION = 0.5.0;
 				"MARKETING_VERSION[sdk=iphoneos*]" = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -640,9 +715,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				AUTOMATION_APPLE_EVENTS = NO;
 				CODE_SIGN_ENTITLEMENTS = kiririn/kiririn.entitlements;
-				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";
 				ENABLE_APP_SANDBOX = YES;
@@ -682,7 +755,6 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 15.4;
-				MARKETING_VERSION = 0.5.0;
 				"MARKETING_VERSION[sdk=iphoneos*]" = 0.5.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(PRODUCT_BUNDLE_IDENTIFIER)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -713,7 +785,6 @@
 			baseConfigurationReferenceRelativePath = Config.xcconfig;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
@@ -740,7 +811,6 @@
 			baseConfigurationReferenceRelativePath = Config.xcconfig;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
@@ -766,7 +836,6 @@
 			baseConfigurationReferenceAnchor = 105FC57C2E9EAD3100EA8BCF /* kiririn */;
 			baseConfigurationReferenceRelativePath = Config.xcconfig;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
@@ -792,7 +861,6 @@
 			baseConfigurationReferenceAnchor = 105FC57C2E9EAD3100EA8BCF /* kiririn */;
 			baseConfigurationReferenceRelativePath = Config.xcconfig;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
@@ -810,6 +878,52 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = kiririn;
+			};
+			name = Release;
+		};
+		CE9A402030D5000100FABC01 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReferenceAnchor = 105FC57C2E9EAD3100EA8BCF /* kiririn */;
+			baseConfigurationReferenceRelativePath = Config.xcconfig;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KiririnFormatReader/KiririnFormatReader.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KiririnFormatReader/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../../../../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 15.4;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).formatreader";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+			};
+			name = Debug;
+		};
+		CE9A402130D5000100FABC01 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReferenceAnchor = 105FC57C2E9EAD3100EA8BCF /* kiririn */;
+			baseConfigurationReferenceRelativePath = Config.xcconfig;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KiririnFormatReader/KiririnFormatReader.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = KiririnFormatReader/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../../../../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 15.4;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).formatreader";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
 			};
 			name = Release;
 		};
@@ -848,6 +962,15 @@
 			buildConfigurations = (
 				105FC5A42E9EAD3200EA8BCF /* Debug */,
 				105FC5A52E9EAD3200EA8BCF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CE9A401E30D5000100FABC01 /* Build configuration list for PBXNativeTarget "KiririnFormatReader" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CE9A402030D5000100FABC01 /* Debug */,
+				CE9A402130D5000100FABC01 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -903,7 +1026,7 @@
 			repositoryURL = "https://github.com/ci7lus/libkirino.git";
 			requirement = {
 				kind = exactVersion;
-				version = 0.1.1;
+				version = 0.1.2;
 			};
 		};
 		CE44428C2FB8B9050092C2BF /* XCRemoteSwiftPackageReference "sentry-cocoa" */ = {
@@ -1019,6 +1142,11 @@
 		CEA7615D2FDC6B1C00C55CC4 /* ARIBStandardKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ARIBStandardKit;
+		};
+		CE9A401430D5000100FABC01 /* KirinoMediaReader */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = CE428BC3307B9BE100D4DF16 /* XCRemoteSwiftPackageReference "libkirino" */;
+			productName = KirinoMediaReader;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

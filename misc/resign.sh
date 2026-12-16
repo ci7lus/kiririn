@@ -7,6 +7,7 @@ ENTITLEMENTS="kiririn/kiririn.entitlements"
 
 usage() {
     echo "Usage: SIGNING_IDENTITY='<Developer ID Application: ...>' ./resign.sh /path/to/App.xcarchive"
+    echo "For macOS archives with KiririnFormatReader, set KIRIRIN_FORMAT_READER_PROFILE to its Developer ID .provisionprofile."
 }
 
 if [ "$#" -ne 1 ]; then
@@ -62,6 +63,20 @@ fi
 if [ -d "$APP_BUNDLE/Contents" ]; then
     PLATFORM="macos"
     FRAMEWORKS_DIR="$APP_BUNDLE/Contents/Frameworks"
+    READER="$APP_BUNDLE/Contents/Extensions/KiririnFormatReader.appex"
+    if [ -d "$READER" ]; then
+        if [ ! -f "${KIRIRIN_FORMAT_READER_PROFILE:-}" ]; then
+            echo "ERROR: Set KIRIRIN_FORMAT_READER_PROFILE to an existing Developer ID .provisionprofile file." >&2
+            exit 1
+        fi
+        READER_WORK="$(mktemp -d)"
+        trap 'rm -rf "$READER_WORK"' EXIT
+        cp "$KIRIRIN_FORMAT_READER_PROFILE" "$READER_WORK/embedded.provisionprofile"
+        READER_REQUIREMENT="$(
+            security cms -D -i "$READER_WORK/embedded.provisionprofile" |
+                python3 misc/reader-entitlements.py "$READER/Contents/Info.plist" "$READER_WORK/entitlements.plist"
+        )"
+    fi
     #HELPERS_DIR="$APP_BUNDLE/Contents/Helpers"
     PLUGINS_DIR="$APP_BUNDLE/Contents/PlugIns"
 else
@@ -138,6 +153,14 @@ fi
 #         fi
 #     done
 # fi
+
+if [ "$PLATFORM" = macos ] && [ -d "$READER" ]; then
+    echo "Signing kiririn format reader: $READER"
+    cp "$READER_WORK/embedded.provisionprofile" "$READER/Contents/"
+    /usr/bin/codesign --force --sign "$SIGNING_IDENTITY" --options runtime --timestamp \
+        --entitlements "$READER_WORK/entitlements.plist" "$READER"
+    codesign --verify --strict -R="$READER_REQUIREMENT" "$READER"
+fi
 
 # 本体の署名
 echo "Signing main application bundle..."
