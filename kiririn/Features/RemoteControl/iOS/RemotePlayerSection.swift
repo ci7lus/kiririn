@@ -31,8 +31,7 @@
                                 .foregroundStyle(player.isPlaying ? Color.accentColor : .secondary)
 
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(player.title)
-                                        .broadcastFont()
+                                    BroadcastLabel(player.title)
                                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                                     if let serviceName = player.serviceName {
                                         Text(serviceName)

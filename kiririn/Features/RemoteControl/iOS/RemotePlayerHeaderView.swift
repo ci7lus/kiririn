@@ -20,8 +20,7 @@
                     .frame(minWidth: 36, minHeight: 36)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(player.title)
-                        .broadcastFont(.headline, weight: .semibold)
+                    BroadcastLabel(player.title, .headline, weight: .semibold)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                     if let serviceName = player.serviceName {
                         Text(serviceName)

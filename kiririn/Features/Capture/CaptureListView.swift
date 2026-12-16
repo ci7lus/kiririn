@@ -486,8 +486,7 @@ private struct CaptureHistoryItemView: View {
             .frame(maxWidth: .infinity)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(item.programName ?? "名称未設定")
-                    .broadcastFont(.caption, weight: .semibold)
+                BroadcastLabel(item.programName ?? "名称未設定", .caption, weight: .semibold)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                     .multilineTextAlignment(.leading)
 

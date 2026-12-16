@@ -1610,15 +1610,13 @@ struct PlayerOverlayView_iOS: View {
 
     private var miniProgramTitle: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(playerState.currentPlayable?.title ?? "")
-                .broadcastFont(.caption, weight: .semibold)
+            BroadcastLabel(playerState.currentPlayable?.title ?? "", .caption, weight: .semibold)
                 .foregroundStyle(.white)
                 .lineLimit(1)
             if let service = playerState.currentPlayable?.serviceName,
                 service != playerState.currentPlayable?.title
             {
-                Text(service)
-                    .broadcastFont(.caption2)
+                BroadcastLabel(service, .caption2)
                     .foregroundStyle(.white.opacity(0.85))
                     .lineLimit(1)
             }
@@ -1943,15 +1941,15 @@ struct PlayerOverlayView_iOS: View {
         subtitleStyle: Font.TextStyle
     ) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(playerState.currentPlayable?.title ?? "")
-                .broadcastFont(titleStyle, weight: titleWeight)
-                .foregroundStyle(.white)
-                .lineLimit(1)
+            BroadcastLabel(
+                playerState.currentPlayable?.title ?? "", titleStyle, weight: titleWeight
+            )
+            .foregroundStyle(.white)
+            .lineLimit(1)
             if let sub = playerState.currentPlayable?.subtitle,
                 !sub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             {
-                Text(sub)
-                    .broadcastFont(subtitleStyle)
+                BroadcastLabel(sub, subtitleStyle)
                     .foregroundStyle(.white.opacity(prefersHighContrast ? 1 : 0.8))
                     .lineLimit(1)
             }
@@ -2876,119 +2874,62 @@ private struct PlayerFeedbackOverlays: View {
 struct PlayerInfoSheet: View {
     let playable: Playable?
     @Binding var isVisible: Bool
-    @State private var dragOffset: CGFloat = 0
-    @State private var didTriggerScrollDismiss = false
-    private let headerHeight: CGFloat = 78
-    private let contentTopPadding: CGFloat = 78
-    private let scrollDismissThreshold: CGFloat = 100
-    private let sheetCornerRadius: CGFloat = 50
+    @GestureState(
+        resetTransaction: Transaction(animation: .spring(response: 0.3, dampingFraction: 0.8)))
+    private var dragOffset: CGFloat = 0
 
     var body: some View {
+        sheet
+            .offset(y: dragOffset)
+    }
+
+    @ViewBuilder
+    private var sheet: some View {
         if #available(iOS 26, *) {
+            let shape = UnevenRoundedRectangle(topLeadingRadius: 48, topTrailingRadius: 48)
             infoSheetContent
-                .clipShape(RoundedRectangle(cornerRadius: sheetCornerRadius, style: .continuous))
-                .glassEffect(
-                    .regular.interactive(),
-                    in: RoundedRectangle(cornerRadius: sheetCornerRadius, style: .continuous)
-                )
-                .offset(y: max(0, dragOffset))
+                .clipShape(shape)
+                .glassEffect(.regular, in: shape)
         } else {
             infoSheetContent
                 .background(Color.kiririnSystemBackground)
                 .clipShape(.rect(topLeadingRadius: 16, topTrailingRadius: 16))
-                .offset(y: max(0, dragOffset))
         }
     }
 
     private var infoSheetContent: some View {
-        ZStack(alignment: .top) {
+        ProgramInfoNavigationStack(onClose: dismiss) {
             ScrollView {
-                PlayerInfoSheetPullDismissObserver { pullDistance in
-                    handleScrollPullDistance(pullDistance)
-                }
-                .frame(width: 0, height: 0)
-                .allowsHitTesting(false)
-
                 content
                     .padding(.horizontal, 16)
-                    .padding(.top, contentTopPadding)
+                    .padding(.top, 12)
                     .padding(.bottom, 32)
             }
-
-            infoSheetHeader
-        }
-    }
-
-    private var infoSheetHeader: some View {
-        ZStack(alignment: .top) {
-            infoSheetHeaderBackdrop
-
-            Capsule()
-                .fill(Color.kiririnTertiaryLabel)
-                .frame(width: 36, height: 5)
-                .padding(.top, 6)
-
-            HStack {
-                dismissButton
-                Spacer()
+            .scrollBounceBehavior(.always, axes: .vertical)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top < -100
+            } action: { _, pulledPastThreshold in
+                if pulledPastThreshold { dismiss() }
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 24)
-
-            Text("番組詳細")
-                .font(.headline.weight(.bold))
-                .foregroundStyle(.primary)
-                .padding(.top, 36)
+            .containerBackground(.clear, for: .navigation)
         }
-        .frame(height: headerHeight)
-        .contentShape(Rectangle())
-        .gesture(dismissDragGesture)
-    }
-
-    private var infoSheetHeaderBackdrop: some View {
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            .overlay {
-                Color.kiririnSystemBackground.opacity(0.22)
-            }
-            .frame(height: headerHeight)
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.74),
-                        .init(color: .clear, location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .allowsHitTesting(false)
-    }
-
-    @ViewBuilder
-    private var dismissButton: some View {
-        Button {
-            dismiss()
-        } label: {
-            if #available(iOS 26, *) {
-                Image(systemName: "xmark")
-                    .font(.title2)
-                    .fontWeight(.bold)
-                    .frame(width: 48, height: 48)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .contentShape(.circle)
-            } else {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 40, height: 40)
-                    .background(Color.kiririnTertiarySystemFill, in: Circle())
-                    .contentShape(.circle)
-            }
+        .padding(.top, 6)
+        .overlay(alignment: .top) {
+            // 標準の閉じるボタンにタップが届くよう、先頭側をドラッグ領域から外す。
+            Color.clear
+                .frame(height: 60)
+                .contentShape(Rectangle())
+                .gesture(dismissDragGesture)
+                .padding(.leading, 64)
+                .overlay(alignment: .top) {
+                    Capsule()
+                        .fill(.secondary.opacity(0.65))
+                        .frame(width: 60, height: 4)
+                        .padding(.top, 6)
+                        .allowsHitTesting(false)
+                }
+                .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("閉じる")
     }
 
     @ViewBuilder
@@ -3000,15 +2941,13 @@ struct PlayerInfoSheet: View {
             )
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text(playable?.title ?? "")
-                    .broadcastFont(.title3, weight: .bold)
+                BroadcastLabel(playable?.title ?? "", .title3, weight: .bold)
                     .textSelection(.enabled)
 
                 if let sub = playable?.subtitle,
                     !sub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 {
-                    Text(sub)
-                        .broadcastFont(.subheadline)
+                    BroadcastLabel(sub, .subheadline)
                         .textSelection(.enabled)
                 }
             }
@@ -3018,111 +2957,22 @@ struct PlayerInfoSheet: View {
 
     private var dismissDragGesture: some Gesture {
         DragGesture(coordinateSpace: .global)
-            .onChanged { value in
-                if value.translation.height > 0 {
-                    dragOffset = value.translation.height
-                }
+            .updating($dragOffset) { value, offset, _ in
+                offset = max(0, value.translation.height)
             }
             .onEnded { value in
-                let velocity = value.predictedEndLocation.y - value.location.y
-                if value.translation.height > 80 || velocity > 200 {
+                let remainingTravel =
+                    value.predictedEndTranslation.height - value.translation.height
+                if value.translation.height > 80 || remainingTravel > 200 {
                     dismiss()
-                } else {
-                    withAnimation(.interpolatingSpring(stiffness: 300, damping: 28)) {
-                        dragOffset = 0
-                    }
                 }
             }
-    }
-
-    private func handleScrollPullDistance(_ distance: CGFloat) {
-        guard !didTriggerScrollDismiss, distance > scrollDismissThreshold else { return }
-        didTriggerScrollDismiss = true
-        dismiss()
     }
 
     private func dismiss() {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
             isVisible = false
-            dragOffset = 0
         }
-    }
-}
-
-private struct PlayerInfoSheetPullDismissObserver: UIViewRepresentable {
-    var onPullDistanceChange: (CGFloat) -> Void
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView(frame: .zero)
-        view.isUserInteractionEnabled = false
-        DispatchQueue.main.async {
-            context.coordinator.attach(to: view)
-        }
-        return view
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        context.coordinator.onPullDistanceChange = onPullDistanceChange
-        DispatchQueue.main.async {
-            context.coordinator.attach(to: uiView)
-        }
-    }
-
-    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
-        coordinator.detach()
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(onPullDistanceChange: onPullDistanceChange)
-    }
-
-    final class Coordinator {
-        var onPullDistanceChange: (CGFloat) -> Void
-        private weak var scrollView: UIScrollView?
-        private var contentOffsetObservation: NSKeyValueObservation?
-
-        init(onPullDistanceChange: @escaping (CGFloat) -> Void) {
-            self.onPullDistanceChange = onPullDistanceChange
-        }
-
-        func attach(to view: UIView) {
-            guard let scrollView = view.enclosingScrollView() else { return }
-            guard self.scrollView !== scrollView else { return }
-            detach()
-            self.scrollView = scrollView
-            contentOffsetObservation = scrollView.observe(
-                \.contentOffset,
-                options: [.new]
-            ) { [weak self, weak scrollView] _, _ in
-                guard let self, let scrollView else { return }
-                self.reportPullDistance(in: scrollView)
-            }
-            reportPullDistance(in: scrollView)
-        }
-
-        func detach() {
-            contentOffsetObservation?.invalidate()
-            contentOffsetObservation = nil
-            scrollView = nil
-        }
-
-        private func reportPullDistance(in scrollView: UIScrollView) {
-            let topOffset = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
-            onPullDistanceChange(max(0, -topOffset))
-        }
-    }
-}
-
-extension UIView {
-    fileprivate func enclosingScrollView() -> UIScrollView? {
-        var current: UIView? = self
-        while let view = current {
-            if let scrollView = view as? UIScrollView {
-                return scrollView
-            }
-            current = view.superview
-        }
-        return nil
     }
 }
 

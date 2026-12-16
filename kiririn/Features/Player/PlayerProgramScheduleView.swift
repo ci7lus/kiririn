@@ -105,11 +105,11 @@
                     Text("放送中")
                         .font(.caption.bold())
                 }
-                Text(row.program.name.isEmpty ? "番組情報がありません" : row.program.name)
-                    .broadcastFont(.headline, weight: row.state == .previous ? .regular : .semibold)
+                BroadcastLabel(
+                    row.program.name.isEmpty ? "番組情報がありません" : row.program.name, .headline,
+                    weight: row.state == .previous ? .regular : .semibold)
                 if let description = row.program.desc, !description.isEmpty {
-                    Text(description)
-                        .broadcastFont(.caption)
+                    BroadcastLabel(description, .caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }

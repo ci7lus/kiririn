@@ -22,39 +22,36 @@ struct ProgramGuideChannelGridView: View {
             Color.kiririnSystemBackground
                 .frame(width: gridWidth, height: timelineHeight)
 
-            Canvas { context, size in
-                for y in markerOffsets {
-                    context.fill(
-                        Path(CGRect(x: 0, y: y, width: size.width, height: 1)),
-                        with: .color(Color.kiririnSeparator.opacity(0.25))
-                    )
-                }
+            ForEach(markerOffsets, id: \.self) { y in
+                Rectangle()
+                    .fill(Color.kiririnSeparator.opacity(0.25))
+                    .frame(width: gridWidth, height: 1)
+                    .offset(y: y)
+                    .allowsHitTesting(false)
             }
-            .frame(width: gridWidth, height: timelineHeight)
-            .allowsHitTesting(false)
 
-            LazyHStack(alignment: .top, spacing: 0) {
-                ForEach(channels) { channel in
-                    ProgramChannelColumnView(
-                        channelId: channel.id,
-                        channelName: channel.service.name,
-                        programs: channel.programs,
-                        timelineStart: timelineStart,
-                        timelineEnd: timelineEnd,
-                        minuteHeight: minuteHeight,
-                        width: channelColumnWidth,
-                        totalHeight: timelineHeight,
-                        visibleRange: viewportModel.visibleRange,
-                        onProgramTapped: { program in
-                            selectedProgram = ProgramSelection(
-                                program: program,
-                                service: channel.service
-                            )
-                        }
-                    )
-                    .equatable()
-                    .id(channel.id)
-                }
+            ProgramGuideChannelStack(
+                channels: channels,
+                columnWidth: channelColumnWidth,
+                viewportWidth: viewport().width,
+                viewportModel: viewportModel
+            ) { channel in
+                ProgramChannelColumnView(
+                    channel: channel,
+                    timelineStart: timelineStart,
+                    timelineEnd: timelineEnd,
+                    minuteHeight: minuteHeight,
+                    width: channelColumnWidth,
+                    totalHeight: timelineHeight,
+                    visibleRange: viewportModel.visibleRange,
+                    onProgramTapped: { program in
+                        selectedProgram = ProgramSelection(
+                            program: program,
+                            service: channel.service
+                        )
+                    }
+                )
+                .equatable()
             }
 
             if nowLineYOffset >= 0 && nowLineYOffset < timelineHeight {
@@ -77,5 +74,30 @@ struct ProgramGuideChannelGridView: View {
     private var timeMarkerOffsets: [CGFloat] {
         let count = Int((timelineEnd.timeIntervalSince(timelineStart) / 60) / 30)
         return (0...count).map { CGFloat($0 * 30) * minuteHeight }
+    }
+}
+
+struct ProgramGuideChannelStack<Content: View>: View {
+    let channels: [GuideChannel]
+    let columnWidth: CGFloat
+    let viewportWidth: CGFloat
+    let viewportModel: ProgramGuideViewportModel
+    @ViewBuilder var content: (GuideChannel) -> Content
+
+    var body: some View {
+        #if os(iOS)
+            let range = viewportModel.renderedColumns(
+                channelCount: channels.count, viewportWidth: viewportWidth, columnWidth: columnWidth
+            )
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(channels[range], content: content)
+            }
+            .offset(x: CGFloat(range.lowerBound) * columnWidth)
+            .frame(width: CGFloat(channels.count) * columnWidth, alignment: .leading)
+        #else
+            LazyHStack(alignment: .top, spacing: 0) {
+                ForEach(channels, content: content)
+            }
+        #endif
     }
 }

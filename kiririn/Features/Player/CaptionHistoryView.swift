@@ -43,8 +43,7 @@ struct CaptionHistoryView: View {
             .buttonStyle(.plain)
             .disabled(!canSeek)
 
-            Text(item.text)
-                .broadcastFont()
+            BroadcastLabel(item.text)
                 .foregroundStyle(.primary)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

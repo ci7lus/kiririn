@@ -16,8 +16,7 @@ struct ProgramInfoContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(program.name)
-                .broadcastFont(.title3, weight: .bold)
+            BroadcastLabel(program.name, .title3, weight: .bold)
                 .textSelection(.enabled)
 
             if let serviceName = rawServiceName {
@@ -65,8 +64,7 @@ struct ProgramInfoContentView: View {
             if let rawDescription = program.desc,
                 !rawDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             {
-                Text(rawDescription)
-                    .broadcastFont(.subheadline)
+                BroadcastLabel(rawDescription, .subheadline)
                     .textSelection(.enabled)
             }
 
@@ -80,8 +78,7 @@ struct ProgramInfoContentView: View {
                             Text(entry.key)
                                 .font(.caption.weight(.semibold))
                                 .textSelection(.enabled)
-                            Text(linkedAttributedString(for: entry.value))
-                                .broadcastFont(.subheadline)
+                            BroadcastLabel(linkedAttributedString(for: entry.value), .subheadline)
                                 .tint(.primary)
                                 .textSelection(.enabled)
                         }

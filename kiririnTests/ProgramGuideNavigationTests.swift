@@ -60,6 +60,23 @@ struct ProgramGuideNavigationTests {
         #expect(ProgramGuideCursor(channel: sparse, time: date(60))?.programID == "B-60")
     }
 
+    @Test func tapSelectsTheProgramDrawnOverAnOpenEndedSlot() {
+        let station = channel("A", starts: [0, 30, 60])
+        var programs = station.programs
+        programs[0].duration = 0
+        programs[0].endAt = programs[0].startAt
+        let column = ProgramChannelColumnView(
+            channel: GuideChannel(id: station.id, service: station.service, programs: programs),
+            timelineStart: date(0), timelineEnd: date(60), minuteHeight: 2.5,
+            width: 220, totalHeight: 150,
+            visibleRange: ProgramGuideVisibleRange(start: date(0), end: date(60)),
+            onProgramTapped: { _ in }
+        )
+        #expect(column.program(atY: 74, in: [0, 1])?.id == programs[0].id)
+        #expect(column.program(atY: 75, in: [0, 1])?.id == programs[1].id)
+        #expect(column.program(atY: 150, in: [0, 1]) == nil)
+    }
+
     @Test func clippedProgramsAndUnknownEndTimesMatchTheGrid() {
         let programs = channel("放送局", starts: [-30, 30]).programs
         #expect(programs[0].guideSpan(from: date(0), to: date(60)) == date(0)..<date(30))
@@ -68,10 +85,20 @@ struct ProgramGuideNavigationTests {
         #expect(label.contains("放送局"))
         #expect(label.contains("終了時刻未定"))
         #expect(label.contains("[字]番組"))
-        var unknown = programs[0]
-        unknown.duration = 604_065
-        #expect(unknown.guideLabel(channelName: "放送局").contains("終了時刻未定"))
-        unknown.duration = 0
-        #expect(unknown.guideLabel(channelName: "放送局").contains("終了時刻未定"))
+    }
+
+    @Test func timeRangeShowsTheEndTimeOnlyWhenKnown() throws {
+        var program = channel("放送局", starts: [0, 30]).programs[0]
+        let calendar = Calendar(identifier: .gregorian)
+        program.startAt = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 1, day: 15, hour: 9, minute: 5)))
+        program.endAt = program.startAt.addingTimeInterval(program.duration)
+        #expect(ProgramGuideLabel(program: program).timeRange == "09:05 - 09:35")
+
+        for duration in [604_065.0, 0] {
+            program.duration = duration
+            #expect(program.guideLabel(channelName: "放送局").contains("終了時刻未定"))
+            #expect(ProgramGuideLabel(program: program).timeRange == "09:05 - (終了時刻未定)")
+        }
     }
 }

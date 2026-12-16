@@ -4,11 +4,17 @@
 //
 
 import ARIBStandardKit
+import CoreText
 import Foundation
 import OrderedCollections
+import SwiftUI
 import Testing
 
 @testable import kiririn
+
+#if os(iOS)
+    import UIKit
+#endif
 
 struct KiririnTests {
 
@@ -59,6 +65,64 @@ struct KiririnTests {
 
         #expect(selectedOptions == options)
         #expect(fallbackSelection == options.first)
+    }
+
+    @Test @MainActor func broadcastMarksUseBundledFontWithoutChangingSurroundingText() throws {
+        let marks = "🅊🄿🅌🅆🅋🈐🈑🈒🈓🅂🈔🈕🈖🅍🄱🄽🈗🈘🈙🈚🈛🈜🈝🈞🈟🈠🈡🈢🈣🈤🈥🅎㊙🈀🆛🆜🆝🆞🆟🆠🆡🆢🆣🆤🆥🆦🆧🆨🆩🆪🆫🆬"
+        let content = BroadcastString("特集\(marks)⚿ABC")
+        let font = BroadcastFont(size: 15, weight: .semibold)
+        let symbol = try #require(font.symbol)
+        let styled = font.styled(content)
+        #expect(content.symbolRanges.count == marks.count)
+        #expect(String(styled.characters) == content.value)
+        let range = try #require(styled.range(of: marks))
+        #expect(styled[range].font == symbol)
+        let outside = try #require(styled.range(of: "⚿ABC"))
+        #expect(styled[outside].font == nil)
+        #expect(BroadcastString("天気予報☀️").symbolRanges.isEmpty)
+
+        let bundled = try #require(SourceHanSansFont.shared)
+        let system = SourceHanSansFont.systemFont(size: 15, weight: .semibold)
+        let attributed = bundled.styled(NSAttributedString(string: marks), defaultFont: system)
+        let line = CTLineCreateWithAttributedString(attributed)
+        let runs = try #require(CTLineGetGlyphRuns(line) as? [CTRun])
+        #expect(!runs.isEmpty)
+        for run in runs {
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            let actual = try #require(attributes[kCTFontAttributeName]) as! CTFont
+            #expect((CTFontCopyPostScriptName(actual) as String).hasPrefix("SourceHanSans"))
+        }
+    }
+
+    @Test @MainActor func broadcastMarksPreserveLinksAndOrdinaryEmoji() throws {
+        let value = "🈑天気☀️㊙️🈚︎リンク"
+        let url = try #require(URL(string: "https://example.com"))
+        var linked = AttributedString(value)
+        let link = try #require(linked.range(of: "リンク"))
+        linked[link].link = url
+        let font = BroadcastFont(size: 15, weight: .regular)
+        let content = BroadcastString(value)
+        let styled = font.styled(content, original: linked)
+        #expect(String(styled.characters) == "🈑天気☀️㊙🈚リンク")
+        #expect(content.withoutSymbolVariationSelectors == String(styled.characters))
+        #if os(iOS)
+            let native = BroadcastUIFont(size: 15, weight: .regular)
+            let label = native.styled(content, color: .label)
+            #expect(label.string == String(styled.characters))
+            for mark in ["🈑", "㊙", "🈚"] {
+                let location = (label.string as NSString).range(of: mark).location
+                let font = try #require(
+                    label.attribute(.font, at: location, effectiveRange: nil) as? UIFont)
+                #expect(font.fontName.hasPrefix("SourceHanSans"))
+            }
+            let location = (label.string as NSString).range(of: "☀️").location
+            #expect(
+                label.attribute(.font, at: location, effectiveRange: nil) as? UIFont == native.base)
+        #endif
+        let range = try #require(styled.range(of: "リンク"))
+        #expect(styled[range].link == url)
+        let marks = try #require(styled.range(of: "㊙🈚"))
+        #expect(styled[marks].font == font.symbol)
     }
 
     @Test func broadcastSearchExpandsAllLabelsWithoutChangingOtherText() {
@@ -272,6 +336,38 @@ struct KiririnTests {
         #expect(applied.extended == OrderedDictionary<String, String>())
     }
 
+    #if os(iOS)
+        @Test @MainActor func programGuideDrawsTitleInShortSlot() async throws {
+            func render(_ title: String, minutes: Int) async throws -> Data {
+                let start = Date(timeIntervalSince1970: 0)
+                let duration = TimeInterval(minutes * 60)
+                let height = CGFloat(minutes) * 2.5
+                let program = Program(
+                    id: "short", serverId: "server", eventId: 1, serviceId: 10, networkId: 20,
+                    startAt: start, endAt: start.addingTimeInterval(duration), duration: duration,
+                    name: title, desc: nil, extended: nil, genres: [], updatedAt: nil
+                )
+                let cell = ProgramGuideCell(
+                    rect: CGRect(x: 4, y: 0, width: 212, height: height),
+                    label: ProgramGuideLabel(program: program), background: .white, border: .white)
+                let input = ProgramGuideColumnImage.Input(
+                    cells: [cell], size: CGSize(width: 220, height: height), top: 0,
+                    minuteHeight: 2.5, scale: 2, colorScheme: .light, titleSize: 15,
+                    descriptionSize: 11, minimumHeightForTimeRange: 68,
+                    minimumHeightForDescription: 88)
+                let image = await ProgramGuideColumnRenderer(input: input).render()
+                return try #require(image?.pngData())
+            }
+
+            // 短い番組と上下の余白が付く境界で、タイトルが描画されることを確認する。
+            for minutes in [5, 13, 14, 15] {
+                let news = try await render("ニュース🈑", minutes: minutes)
+                let weather = try await render("天気予報", minutes: minutes)
+                #expect(news != weather, "\(minutes)分枠")
+            }
+        }
+    #endif
+
     @Test @MainActor func programChannelColumnEqualityDetectsProgramChanges() {
         func makeProgram(id: String) -> Program {
             Program(
@@ -293,10 +389,13 @@ struct KiririnTests {
 
         let timelineStart = Date(timeIntervalSince1970: 900)
         let timelineEnd = Date(timeIntervalSince1970: 1_200)
+        let service = TVService(
+            id: "20-10", serviceId: 10, networkId: 20, transportStreamId: nil, name: "テスト局",
+            type: .digitalTelevision, remoteControlKeyId: nil, hasLogoData: false,
+            channel: nil, serverId: "server")
         let first = ProgramChannelColumnView(
-            channelId: "20-10",
-            channelName: "テスト局",
-            programs: [makeProgram(id: "first")],
+            channel: GuideChannel(
+                id: "20-10", service: service, programs: [makeProgram(id: "first")]),
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
             minuteHeight: 1,
@@ -309,9 +408,8 @@ struct KiririnTests {
             onProgramTapped: { _ in }
         )
         let second = ProgramChannelColumnView(
-            channelId: "20-10",
-            channelName: "テスト局",
-            programs: [makeProgram(id: "second")],
+            channel: GuideChannel(
+                id: "20-10", service: service, programs: [makeProgram(id: "second")]),
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
             minuteHeight: 1,
@@ -327,6 +425,35 @@ struct KiririnTests {
         #expect(first != second)
     }
 
+    @MainActor
+    @Test func programGuideKeepsOnlyNearbyColumnsWhileScrolling() {
+        let start = Date(timeIntervalSince1970: 0)
+        let model = ProgramGuideViewportModel(
+            visibleRange: ProgramGuideVisibleRange(
+                start: start, end: start.addingTimeInterval(3600))
+        )
+        func columns(_ count: Int, width: CGFloat = 357) -> Range<Int> {
+            model.renderedColumns(channelCount: count, viewportWidth: width, columnWidth: 220)
+        }
+
+        model.updateHorizontalOffset(-35, columnWidth: 220)
+        #expect(columns(107) == 0..<3)
+        model.updateHorizontalOffset(4400, columnWidth: 220)
+        #expect(columns(107) == 19..<23)
+        model.updateHorizontalOffset(4509, columnWidth: 220)
+        #expect(model.horizontalOffset == 4509)
+        #expect(columns(107) == 19..<23)
+        model.updateHorizontalOffset(4510, columnWidth: 220)
+        #expect(columns(107) == 20..<24)
+        #expect(columns(107, width: 850) == 20..<26)
+
+        model.updateHorizontalOffset(23183, columnWidth: 220)
+        #expect(columns(107) == 104..<107)
+        #expect(columns(5) == 2..<5)
+        #expect(columns(1) == 0..<1)
+        #expect(columns(0).isEmpty)
+    }
+
     @Test func programGuideVisibleRangeUsesBufferedQuantizedWindow() {
         let timelineStart = Date(timeIntervalSince1970: 0)
         let timelineEnd = timelineStart.addingTimeInterval(24 * 60 * 60)
@@ -335,13 +462,13 @@ struct KiririnTests {
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
             minuteHeight: 2.5,
-            verticalScrollOffset: 52 + 300 * 2.5,
+            verticalScrollOffset: 300 * 2.5,
             viewportHeight: 552,
             sectionHeaderHeight: 52
         )
 
-        #expect(range.start == timelineStart.addingTimeInterval(90 * 60))
-        #expect(range.end == timelineStart.addingTimeInterval(720 * 60))
+        #expect(range.start == timelineStart.addingTimeInterval(180 * 60))
+        #expect(range.end == timelineStart.addingTimeInterval(600 * 60))
     }
 
     @Test func programGuideVisibleRangeClampsToTimelineBounds() {
@@ -415,12 +542,30 @@ struct KiririnTests {
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
             minuteHeight: 2.5,
-            verticalScrollOffset: 52 + 30 * 2.5,
+            verticalScrollOffset: 30 * 2.5,
             viewportHeight: 552,
             sectionHeaderHeight: 52
         )
 
         #expect(!needsRefresh)
+    }
+
+    @Test @MainActor func programGuideVisibleRangeRefreshesBeforeBottomIsExposed() {
+        let start = Date(timeIntervalSince1970: 0)
+        let end = start.addingTimeInterval(24 * 60 * 60)
+        let initial = ProgramGuideVisibleRange.make(
+            timelineStart: start, timelineEnd: end, minuteHeight: 2.5,
+            verticalScrollOffset: 0, viewportHeight: 320, sectionHeaderHeight: 52
+        )
+        let model = ProgramGuideViewportModel(visibleRange: initial)
+
+        // 190ptスクロールすると下端は458ptに達し、450ptからの番組が8pt見える。
+        model.updateVerticalOffset(
+            190, timelineStart: start, timelineEnd: end, minuteHeight: 2.5,
+            viewportHeight: 320, sectionHeaderHeight: 52
+        )
+        #expect(initial.end == start.addingTimeInterval(180 * 60))
+        #expect(model.visibleRange.end == start.addingTimeInterval(240 * 60))
     }
 
     @Test func programGuideVisibleRangeRefreshesNearBufferEdge() {
@@ -434,7 +579,7 @@ struct KiririnTests {
             viewportHeight: 552,
             sectionHeaderHeight: 52
         )
-        let verticalScrollOffset = 52 + 190 * 2.5
+        let verticalScrollOffset = 190 * 2.5
         let needsRefresh = initialRange.needsRefresh(
             timelineStart: timelineStart,
             timelineEnd: timelineEnd,
@@ -456,7 +601,7 @@ struct KiririnTests {
         #expect(refreshedRange != initialRange)
         #expect(
             refreshedRange.end
-                == timelineStart.addingTimeInterval(600 * 60)
+                == timelineStart.addingTimeInterval(510 * 60)
         )
     }
 }

@@ -9,11 +9,11 @@ extension String {
         return labels
     }()
 
-    private static let aribSearchGlyphs = CharacterSet(
+    public static let aribBroadcastGlyphs = CharacterSet(
         charactersIn: String(UnicodeScalarView(aribSearchLabels.keys)))
 
     public var containsARIBSearchGlyph: Bool {
-        rangeOfCharacter(from: Self.aribSearchGlyphs) != nil
+        rangeOfCharacter(from: Self.aribBroadcastGlyphs) != nil
     }
 
     /// 検索語の一部または全体に一致し得る記号に絞る。記号を直接入力した場合は変換しない。

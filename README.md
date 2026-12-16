@@ -19,9 +19,9 @@ kiririn は macOS/iOS 上において、デジタル放送の視聴を行うプ�
 - MPEG2-TS および MMT/TLV の再生
 - 字幕の表示 (ARIB-STD-B24, libaribcaption)
 - デュアルモノ音声の再マッピング
-- 5.1ch 音声の仮想サラウンド化 (sofa)
-- 番組情報の表示 (MPEG2-TS / MMT/TLV)
-- HDR 表示および BS4K 向け SDR トーンマッピング
+- 5.1ch 音声の仮想サラウンド化
+- 再生中の番組情報の表示 (MPEG2-TS / MMT/TLV)
+- HDR 表示および SDR ディスプレイ向けトーンマッピング
 - PiP (iOS のみ)
 - データ放送の表示 (web-bml, Mahiron 接続時のみ)
 
@@ -32,13 +32,12 @@ kiririn は macOS/iOS 上において、デジタル放送の視聴を行うプ�
 - 字幕の表示 (ARIB-STD-B24 / ARIB-STD-B62, libaribcaption)
 - デュアルモノ音声の再マッピング
 - 5.1ch / 22.2 ch 音声の空間オーディオ化
-- 番組情報の表示 (MPEG2-TS / MMT/TLV)
-- HDR 表示および BS4K 向け SDR トーンマッピング
+- 再生中の番組情報の表示 (MPEG2-TS / MMT/TLV)
+- HDR 表示および SDR ディスプレイ向けトーンマッピング
 - PiP (iOS のみ)
 - データ放送の表示 (web-bml, libaribhtml5.js)
-- 地上デジタル放送のライブ視聴中に、対応する番組から Hybridcast を起動（データ放送のインターネット接続を許可した場合）
-- 放送中の番組の録画
-- 放送中の番組の巻き戻し (DVR) と追っかけ再生
+- 再生中の動画の録画 (MPEG-TS のみ)
+- 再生中の動画の巻き戻し (DVR) と追っかけ再生
 - 録画再生中の動的 CM 検知とスキップ (MPEG2-TS のみ)
 
 ## 実行方法
@@ -55,7 +54,7 @@ macOS 15.4 (Sequoia) 以上での実行に対応しているはずです。動�
 
 プレリリース版を TestFlight にて配布しています。<br>
 TestFlight 参加リンクは [Releases](https://github.com/ci7lus/kiririn/releases) に記載しています。<br>
-iOS 18.4 以上での実行に対応しているはずです。動作確認は 27.2 で行っています。
+iOS 18.4 以上での実行に対応しているはずです。動作確認は 27.2.1 で行っています。
 
 ## プラグイン
 
