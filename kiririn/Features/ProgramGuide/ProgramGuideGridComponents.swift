@@ -5,9 +5,7 @@ struct ProgramChannelColumnView: View, Equatable {
         @Environment(\.isTabActive) private var isTabActive
     #endif
     @Environment(\.colorScheme) private var colorScheme
-    #if os(iOS)
-        @Environment(\.displayScale) private var displayScale
-    #endif
+    @Environment(\.displayScale) private var displayScale
     @ScaledMetric(relativeTo: .subheadline) private var titleSize = SourceHanSansFont.baseSize(
         style: .subheadline)
     @ScaledMetric(relativeTo: .caption2) private var descriptionSize = SourceHanSansFont.baseSize(
@@ -37,7 +35,7 @@ struct ProgramChannelColumnView: View, Equatable {
         CGFloat(date.timeIntervalSince(timelineStart) / 60.0) * minuteHeight
     }
 
-    private var visibleProgramIndices: [Int] {
+    var visibleProgramIndices: [Int] {
         channel.programs.indices.filter { index in
             let program = channel.programs[index]
             return visibleRange.intersects(
@@ -111,10 +109,8 @@ struct ProgramChannelColumnView: View, Equatable {
         .frame(width: width, height: totalHeight, alignment: .topLeading)
     }
 
-    private func columnContent(programIndices: [Int]) -> some View {
-        let top = max(0, yOffset(for: visibleRange.start))
-        let bottom = min(totalHeight, yOffset(for: visibleRange.end))
-        let cells = programIndices.compactMap { index -> ProgramGuideCell? in
+    private func cells(for programIndices: [Int], top: CGFloat) -> [ProgramGuideCell] {
+        programIndices.compactMap { index -> ProgramGuideCell? in
             let program = channel.programs[index]
             let span = program.guideSpan(from: timelineStart, to: timelineEnd)
             let start = yOffset(for: span.lowerBound)
@@ -128,8 +124,14 @@ struct ProgramChannelColumnView: View, Equatable {
             return ProgramGuideCell(
                 rect: rect, label: label, background: colors.background, border: colors.border)
         }
-        let height = max(0, bottom - top)
-        #if os(iOS)
+    }
+
+    #if os(iOS)
+        private func columnContent(programIndices: [Int]) -> some View {
+            let top = max(0, yOffset(for: visibleRange.start))
+            let bottom = min(totalHeight, yOffset(for: visibleRange.end))
+            let height = max(0, bottom - top)
+            let cells = cells(for: programIndices, top: top)
             let input = ProgramGuideColumnImage.Input(
                 cells: cells, size: CGSize(width: width, height: height),
                 top: top,
@@ -141,12 +143,51 @@ struct ProgramChannelColumnView: View, Equatable {
             return ProgramGuideColumnImage(input: input)
                 .id(timelineStart)
                 .frame(width: width, height: totalHeight, alignment: .topLeading)
-        #else
+        }
+    #else
+        private func columnContent(programIndices: [Int]) -> some View {
+            let programs = cells(for: programIndices, top: 0)
+            let tiles = programs.isEmpty ? [] : visibleRange.columnTiles
+            return ZStack(alignment: .topLeading) {
+                ForEach(tiles, id: \.start) { tile in
+                    let bounds = tile.columnBounds(
+                        from: timelineStart, minuteHeight: minuteHeight, displayScale: displayScale)
+                    ProgramGuideColumnTile(
+                        cells: programs.filter {
+                            $0.rect.minY < bounds.upperBound && $0.rect.maxY > bounds.lowerBound
+                        },
+                        width: width, top: bounds.lowerBound,
+                        height: bounds.upperBound - bounds.lowerBound,
+                        titleSize: titleSize, descriptionSize: descriptionSize,
+                        minimumHeightForTimeRange: minimumHeightForTimeRange,
+                        minimumHeightForDescription: minimumHeightForDescription
+                    )
+                    .equatable()
+                }
+            }
+            .frame(width: width, height: totalHeight, alignment: .topLeading)
+        }
+    #endif
+}
+
+#if os(macOS)
+    private struct ProgramGuideColumnTile: View, Equatable {
+        let cells: [ProgramGuideCell]
+        let width: CGFloat
+        let top: CGFloat
+        let height: CGFloat
+        let titleSize: CGFloat
+        let descriptionSize: CGFloat
+        let minimumHeightForTimeRange: CGFloat
+        let minimumHeightForDescription: CGFloat
+
+        var body: some View {
             let titleFont = BroadcastFont(size: titleSize, weight: .semibold)
             let descriptionFont = BroadcastFont(size: descriptionSize, weight: .regular)
             return Canvas(rendersAsynchronously: true) { context, _ in
                 for cell in cells {
-                    let rect = cell.rect
+                    // 番組全体の枠を平行移動し、境界をまたぐ番組の文字と枠線をつなげる。
+                    let rect = cell.rect.offsetBy(dx: 0, dy: -top)
                     let label = cell.label
                     context.fill(Path(rect), with: .color(cell.background))
                     let outline = RoundedRectangle(cornerRadius: 6, style: .continuous).path(
@@ -176,11 +217,8 @@ struct ProgramChannelColumnView: View, Equatable {
             }
             .frame(width: width, height: height)
             .offset(y: top)
-            .frame(width: width, height: totalHeight, alignment: .topLeading)
-        #endif
-    }
+        }
 
-    #if !os(iOS)
         private func draw(
             _ text: Text, lines: Int, in bounds: inout CGRect, context: inout GraphicsContext
         ) {
@@ -191,8 +229,8 @@ struct ProgramChannelColumnView: View, Equatable {
             bounds.origin.y += height
             bounds.size.height -= height
         }
-    #endif
-}
+    }
+#endif
 
 nonisolated struct ProgramGuideCell: Equatable, Sendable {
     let rect: CGRect
