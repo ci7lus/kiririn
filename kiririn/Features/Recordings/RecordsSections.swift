@@ -207,8 +207,7 @@ private struct ServerRecordRow: View, Equatable {
             serverId: record.serverId, recordID: record.id)
         RecordRowView(
             record: record,
-            thumbnailData: state.thumbnailData,
-            isThumbnailFailed: state.isThumbnailFailed,
+            thumbnail: .server(state),
             playbackPosition: state.playbackPosition,
             downloadProgress: recordDownloadManager.downloadProgressByItemId[downloadID],
             onCancelDownload: { recordDownloadManager.cancelDownload(id: downloadID) },

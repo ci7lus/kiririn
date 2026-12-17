@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import ImageIO
 import Testing
 
 @testable import kiririn
@@ -85,6 +86,52 @@ struct ServerRecordsTests {
         let newCache = CacheStore(databaseQueue: try DatabaseQueue())
         await model.loadPlaybackPositionsIfNeeded(cacheStore: newCache)
         #expect(model.rowState(for: second).playbackPosition == nil)
+    }
+
+    @Test func formattedDateFollowsTimeZoneAndLocale() async throws {
+        let cache = RecordRowCache()
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let calendar = Calendar(identifier: .gregorian)
+        for (localeID, offset) in [("ja_JP", 0), ("ja_JP", 9), ("en_US", 9), ("ja_JP", 0)] {
+            let key = RecordDateFormatKey(
+                date: date, locale: Locale(identifier: localeID), calendar: calendar,
+                timeZone: try #require(TimeZone(secondsFromGMT: offset * 3600)))
+            var style = Date.FormatStyle.dateTime.year().month().day().weekday(.abbreviated)
+                .hour().minute()
+            style.locale = key.locale
+            style.calendar = calendar
+            style.timeZone = key.timeZone
+            let expected = style.format(date)
+            #expect(await cache.formattedDate(for: key) == expected)
+            #expect(await cache.formattedDate(for: key) == expected)
+        }
+    }
+
+    @Test func thumbnailIsDownsampledAndReusedOnlyForIdenticalData() async throws {
+        func png(width: Int) throws -> Data {
+            let context = try #require(
+                CGContext(
+                    data: nil, width: width, height: 360, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let data = NSMutableData()
+            let destination = try #require(
+                CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+            try #require(CGImageDestinationFinalize(destination))
+            return data as Data
+        }
+        let cache = RecordRowCache()
+        let first = try png(width: 640)
+        let second = try png(width: 360)
+        let image = try #require(await cache.thumbnail(from: first))
+        #expect(image.width == 320)
+        #expect(image.height == 180)
+        let cached = await cache.thumbnail(from: first)
+        #expect(cached === image)
+        let changed = try #require(await cache.thumbnail(from: second))
+        #expect(changed.height == 320)
+        #expect(await cache.thumbnail(from: Data()) == nil)
     }
 }
 
