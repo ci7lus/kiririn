@@ -83,7 +83,9 @@ struct ProgramGuideView: View {
     @State private var timelineEndValue: Date
     @State private var dateChipLabels: [Int: String]
     @State private var horizontalScrollResetToken = 0
-    @State private var horizontalScrollController = ProgramGuideHorizontalScrollController()
+    #if os(iOS)
+        @State private var horizontalScrollController = ProgramGuideHorizontalScrollController()
+    #endif
     @State private var selectedProgram: ProgramSelection? = nil
     @State private var lastAnchorTime: Date? = nil
     @FocusState private var isSearchFieldFocused: Bool
@@ -100,7 +102,6 @@ struct ProgramGuideView: View {
     private let minimumPastDays = -1
     private let maximumFutureDays = 7
     private let favoriteBroadcastType = "favorites"
-    private let horizontalScrollLeadingAnchorID = "programGuideHorizontalLeadingAnchor"
 
     private var anchorTime: Date {
         anchorTimeValue
@@ -319,52 +320,56 @@ struct ProgramGuideView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollViewReader { proxy in
-                ScrollView([.horizontal, .vertical]) {
+            ScrollView([.horizontal, .vertical]) {
+                #if os(macOS)
+                    // 2行の高さが大きく異なるため、遅延配置では絞り込み時にヘッダーの高さが誤って推定される。
+                    VStack(alignment: .leading, spacing: 0) {
+                        headerSectionContent
+                            .visualEffect { content, proxy in
+                                let y = proxy.frame(in: .named("guideScroll")).minY
+                                return content.offset(y: -min(0, y))
+                            }
+                            .zIndex(1)
+                        gridSectionContent
+                    }
+                #else
                     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
                         Section {
                             gridSectionContent
-                                .programGuideVerticalScale(
-                                    currentMinuteHeight: minuteHeight,
-                                    minuteHeightRange:
-                                        minimumMinuteHeight...maximumMinuteHeight
-                                ) { factor, anchor in
-                                    scaleTimeline(by: factor, around: anchor)
-                                }
                         } header: {
                             headerSectionContent
                         }
                     }
                     .programGuideHorizontalScrollController(horizontalScrollController)
-                }
-                .coordinateSpace(name: "guideScroll")
-                .scrollPosition($scrollPosition)
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .onScrollGeometryChange(for: CGFloat.self) { geo in
-                    geo.containerSize.height
-                } action: { _, new in
-                    viewportHeight = new
-                    updateVisibleRange()
-                }
-                .onScrollGeometryChange(for: CGFloat.self) { geo in
-                    geo.contentOffset.x
-                } action: { _, new in
-                    viewportModel.updateHorizontalOffset(new, columnWidth: channelColumnWidth)
-                }
-                .onScrollGeometryChange(for: CGFloat.self) { geo in
-                    geo.contentOffset.y + geo.contentInsets.top
-                } action: { _, new in
-                    updateVerticalOffset(new)
-                }
-                .task {
-                    await scrollToCurrentTimeOnInitialDisplay()
-                }
-                .onChange(of: horizontalScrollResetToken) { _, _ in
-                    resetHorizontalScrollPosition(proxy: proxy)
-                }
-                .background(Color.kiririnSystemBackground)
-                .opacity(isInitialScrollReady ? 1 : 0)
+                #endif
             }
+            .coordinateSpace(name: "guideScroll")
+            .scrollPosition($scrollPosition)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.containerSize.height
+            } action: { _, new in
+                viewportHeight = new
+                updateVisibleRange()
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.x
+            } action: { _, new in
+                viewportModel.updateHorizontalOffset(new, columnWidth: channelColumnWidth)
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                geo.contentOffset.y + geo.contentInsets.top
+            } action: { _, new in
+                updateVerticalOffset(new)
+            }
+            .task {
+                await scrollToCurrentTimeOnInitialDisplay()
+            }
+            .onChange(of: horizontalScrollResetToken) { _, _ in
+                resetHorizontalScrollPosition()
+            }
+            .background(Color.kiririnSystemBackground)
+            .opacity(isInitialScrollReady ? 1 : 0)
         }
     }
 
@@ -418,7 +423,6 @@ struct ProgramGuideView: View {
         HStack(alignment: .top, spacing: 0) {
             // 時刻ルーラー（水平方向のみ固定、垂直方向はスクロール）
             timeRuler
-                .id(horizontalScrollLeadingAnchorID)
                 .visualEffect { content, geometryProxy in
                     let scrollX = min(0, geometryProxy.frame(in: .named("guideScroll")).minX)
                     return content.offset(x: -scrollX)
@@ -448,6 +452,12 @@ struct ProgramGuideView: View {
                 },
                 selectedProgram: $selectedProgram
             )
+        }
+        .programGuideVerticalScale(
+            currentMinuteHeight: minuteHeight,
+            minuteHeightRange: minimumMinuteHeight...maximumMinuteHeight
+        ) { factor, anchor in
+            scaleTimeline(by: factor, around: anchor)
         }
     }
 
@@ -653,33 +663,24 @@ struct ProgramGuideView: View {
     }
 
     private func scrollToVerticalOffset(_ offset: CGFloat, animated: Bool) {
-        #if os(macOS)
-            let nativeOffset = max(offset - sectionHeaderHeight, 0)
-            updateVerticalOffset(nativeOffset)
-            horizontalScrollController.scrollTo(
-                verticalOffset: nativeOffset,
-                animated: animated
-            )
-        #else
-            updateVerticalOffset(offset)
-            let maximumHorizontalOffset = max(contentWidth - viewportWidth, 0)
-            let horizontalOffset = min(
-                max(viewportModel.horizontalOffset, 0),
-                maximumHorizontalOffset
-            )
-            let updateScrollPosition = {
-                if maximumHorizontalOffset > 0 {
-                    scrollPosition.scrollTo(x: horizontalOffset, y: offset)
-                } else {
-                    scrollPosition.scrollTo(y: offset)
-                }
-            }
-            if animated {
-                withAnimation { updateScrollPosition() }
+        updateVerticalOffset(offset)
+        let maximumHorizontalOffset = max(contentWidth - viewportWidth, 0)
+        let horizontalOffset = min(
+            max(viewportModel.horizontalOffset, 0),
+            maximumHorizontalOffset
+        )
+        let updateScrollPosition = {
+            if maximumHorizontalOffset > 0 {
+                scrollPosition.scrollTo(x: horizontalOffset, y: offset)
             } else {
-                updateScrollPosition()
+                scrollPosition.scrollTo(y: offset)
             }
-        #endif
+        }
+        if animated {
+            withAnimation { updateScrollPosition() }
+        } else {
+            updateScrollPosition()
+        }
     }
 
     @MainActor
@@ -702,16 +703,16 @@ struct ProgramGuideView: View {
         isInitialScrollReady = true
     }
 
-    private func resetHorizontalScrollPosition(proxy: ScrollViewProxy) {
+    private func resetHorizontalScrollPosition() {
         #if os(iOS)
             // 先頭の描画範囲を超える距離をアニメーションすると、途中の列が空白になる。
             horizontalScrollController.scrollToLeading(
                 animated: abs(viewportModel.horizontalOffset) <= channelColumnWidth
             )
         #else
-            viewportModel.updateHorizontalOffset(0, columnWidth: channelColumnWidth)
+            let offset = max(0, viewportModel.verticalOffset)
             withAnimation {
-                proxy.scrollTo(horizontalScrollLeadingAnchorID)
+                scrollPosition = ScrollPosition(x: 0, y: offset)
             }
         #endif
     }
