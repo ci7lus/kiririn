@@ -405,7 +405,7 @@ struct KiririnTests {
                 start: timelineStart,
                 end: timelineEnd
             ),
-            onProgramTapped: { _ in }
+            onProgramTapped: { _, _ in }
         )
         let second = ProgramChannelColumnView(
             channel: GuideChannel(
@@ -419,7 +419,7 @@ struct KiririnTests {
                 start: timelineStart,
                 end: timelineEnd
             ),
-            onProgramTapped: { _ in }
+            onProgramTapped: { _, _ in }
         )
 
         #expect(first != second)

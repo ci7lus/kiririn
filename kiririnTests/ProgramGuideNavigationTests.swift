@@ -48,6 +48,22 @@ struct ProgramGuideNavigationTests {
         #expect(cursor.indices(in: [channel("A", starts: [60])]) == nil)
     }
 
+    @Test func arrowKeysStartFromTheTappedProgramAndTime() throws {
+        let a = channel("A", starts: [0, 30, 60, 90])
+        let b = channel("B", starts: [-30, 120, 150])
+        let column = ProgramChannelColumnView(
+            channel: b, timelineStart: date(0), timelineEnd: date(180), minuteHeight: 2.5,
+            width: 220, totalHeight: 450,
+            visibleRange: ProgramGuideVisibleRange(start: date(0), end: date(180)),
+            onProgramTapped: { _, _ in })
+        let tap = try #require(column.selection(atY: 75 * 2.5, in: column.visibleProgramIndices))
+        let cursor = ProgramGuideCursor(channel: b, program: tap.program, time: tap.time)
+        #expect(cursor.programID == b.programs[0].id)
+        #expect(cursor.time == date(75))
+        #expect(cursor.moving(.leftArrow, in: [a, b])?.programID == "A-60")
+        #expect(cursor.moving(.downArrow, in: [a, b])?.programID == "B-120")
+    }
+
     @Test func gapsDoNotSelectAnEndedOrFutureProgram() throws {
         let a = channel("A", starts: [0, 90])
         let b = channel("B", starts: [10, 30, 60])
@@ -70,11 +86,11 @@ struct ProgramGuideNavigationTests {
             timelineStart: date(0), timelineEnd: date(60), minuteHeight: 2.5,
             width: 220, totalHeight: 150,
             visibleRange: ProgramGuideVisibleRange(start: date(0), end: date(60)),
-            onProgramTapped: { _ in }
+            onProgramTapped: { _, _ in }
         )
-        #expect(column.program(atY: 74, in: [0, 1])?.id == programs[0].id)
-        #expect(column.program(atY: 75, in: [0, 1])?.id == programs[1].id)
-        #expect(column.program(atY: 150, in: [0, 1]) == nil)
+        #expect(column.selection(atY: 74, in: [0, 1])?.program.id == programs[0].id)
+        #expect(column.selection(atY: 75, in: [0, 1])?.program.id == programs[1].id)
+        #expect(column.selection(atY: 150, in: [0, 1]) == nil)
     }
 
     @Test func clippedProgramsAndUnknownEndTimesMatchTheGrid() {
@@ -135,13 +151,14 @@ struct ProgramGuideNavigationTests {
                 let column = ProgramChannelColumnView(
                     channel: station, timelineStart: date(0), timelineEnd: date(720),
                     minuteHeight: height, width: 220, totalHeight: 720 * height,
-                    visibleRange: range, onProgramTapped: { _ in })
+                    visibleRange: range, onProgramTapped: { _, _ in })
                 let indices = column.visibleProgramIndices
                 #expect(indices == [1, 2])
                 for minute: CGFloat in [120, 240, 360, 480] {
-                    #expect(column.program(atY: minute * height, in: indices)?.id == "A-118")
+                    #expect(
+                        column.selection(atY: minute * height, in: indices)?.program.id == "A-118")
                 }
-                #expect(column.program(atY: 505 * height, in: indices)?.id == "A-505")
+                #expect(column.selection(atY: 505 * height, in: indices)?.program.id == "A-505")
             }
         }
     #endif

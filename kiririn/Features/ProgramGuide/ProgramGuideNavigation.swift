@@ -30,7 +30,7 @@ struct ProgramGuideCursor {
         self.init(channel: channel, program: program, time: time)
     }
 
-    private init(channel: GuideChannel, program: Program, time: Date) {
+    init(channel: GuideChannel, program: Program, time: Date) {
         channelID = channel.id
         programID = program.id
         self.time = time
@@ -64,8 +64,8 @@ struct ProgramGuideCursor {
 
 struct ProgramGuideKeyboardNavigation: ViewModifier {
     let grid: ProgramGuideChannelGridView
+    @Binding var cursor: ProgramGuideCursor?
     @FocusState private var focused: Bool
-    @State private var cursor: ProgramGuideCursor?
 
     func body(content: Content) -> some View {
         content

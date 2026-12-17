@@ -21,7 +21,7 @@ struct ProgramChannelColumnView: View, Equatable {
     let width: CGFloat
     let totalHeight: CGFloat
     let visibleRange: ProgramGuideVisibleRange
-    let onProgramTapped: (Program) -> Void
+    let onProgramTapped: (Program, Date) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.timelineStart == rhs.timelineStart
@@ -72,19 +72,20 @@ struct ProgramChannelColumnView: View, Equatable {
                 .allowsHitTesting(false)
         }
         .onTapGesture(coordinateSpace: .local) { location in
-            if let program = program(atY: location.y, in: renderedProgramIndices) {
-                onProgramTapped(program)
+            if let selection = selection(atY: location.y, in: renderedProgramIndices) {
+                onProgramTapped(selection.program, selection.time)
             }
         }
     }
 
-    func program(atY y: CGFloat, in indices: [Int]) -> Program? {
+    func selection(atY y: CGFloat, in indices: [Int]) -> (program: Program, time: Date)? {
         // 終了時刻未定の枠に後続の番組が重なった場合は、前面に描いた番組を開く。
         for index in indices.reversed() {
             let program = channel.programs[index]
             let span = program.guideSpan(from: timelineStart, to: timelineEnd)
             if y >= yOffset(for: span.lowerBound) && y < yOffset(for: span.upperBound) {
-                return program
+                // 長時間番組から左右に移動するときも、押した時刻の番組を選ぶ。
+                return (program, timelineStart.addingTimeInterval(y / minuteHeight * 60))
             }
         }
         return nil
@@ -96,7 +97,7 @@ struct ProgramChannelColumnView: View, Equatable {
                 let span = program.guideSpan(from: timelineStart, to: timelineEnd)
                 let top = yOffset(for: span.lowerBound)
                 Button {
-                    onProgramTapped(program)
+                    onProgramTapped(program, span.lowerBound)
                 } label: {
                     Color.clear.frame(width: width, height: yOffset(for: span.upperBound) - top)
                 }
