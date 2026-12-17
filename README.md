@@ -50,6 +50,11 @@ kiririn は macOS/iOS 上において、デジタル放送の視聴を行うプ�
 [Releases](https://github.com/ci7lus/kiririn/releases) から最新のリリースをダウンロードできます。<br>
 macOS 15.4 (Sequoia) 以上での実行に対応しているはずです。動作確認は 27.2 で行っています。
 
+#### macOS メディア機能拡張
+
+配布用の macOS 版 kiririn には MediaExtension フレームワークを利用した MMT/TLV 形式のフォーマットリーダーが同梱されています。<br>
+「システム設定」→「一般」→「ログイン項目と機能拡張」→「機能拡張」で kiririn の Media Extensions を有効にすると、QuickTime Player などメディア機能拡張に対応したアプリケーションで MMT/TLV 形式のファイル (`.mmts`) が読み込めるようになります。
+
 ### iOS
 
 プレリリース版を TestFlight にて配布しています。<br>

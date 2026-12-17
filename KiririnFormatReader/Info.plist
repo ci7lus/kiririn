@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>kiririn</string>
+	<key>EXAppExtensionAttributes</key>
+	<dict>
+		<key>ClassImplementationID</key>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+		<key>EXExtensionPointIdentifier</key>
+		<string>com.apple.mediaextension.formatreader</string>
+		<key>EXPrincipalClass</key>
+		<string>KiririnFormatReader</string>
+		<key>MTFileNameExtensionArray</key>
+		<array>
+			<string>mmts</string>
+		</array>
+		<key>MTUTTypeArray</key>
+		<array>
+			<string>jp.or.arib.mmts</string>
+		</array>
+		<key>ObjectName</key>
+		<string>kiririn</string>
+	</dict>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>jp.or.arib.mmts</string>
+			<key>UTTypeDescription</key>
+			<string>MPEG Media Transport Stream</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.mediaextension-content</string>
+				<string>public.video</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mmts</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>video/x-mmts</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>
