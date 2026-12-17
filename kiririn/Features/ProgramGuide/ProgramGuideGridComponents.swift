@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct ProgramChannelColumnView: View, Equatable {
+    #if os(macOS)
+        @Environment(\.isTabActive) private var isTabActive
+    #endif
     @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
         @Environment(\.displayScale) private var displayScale
@@ -46,7 +49,11 @@ struct ProgramChannelColumnView: View, Equatable {
     }
 
     var body: some View {
-        let renderedProgramIndices = visibleProgramIndices
+        #if os(macOS)
+            let renderedProgramIndices = isTabActive ? visibleProgramIndices : []
+        #else
+            let renderedProgramIndices = visibleProgramIndices
+        #endif
 
         let column = columnContent(programIndices: renderedProgramIndices)
         Group {

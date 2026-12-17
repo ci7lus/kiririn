@@ -61,6 +61,9 @@ struct ProgramGuideView: View {
     @State private var hasRestoredSearchScrollInCurrentPresentation = false
     @State private var searchQueryResults: [ProgramSearchResult] = []
     @State private var isLoading = false
+    #if os(macOS)
+        @State private var loadedRequest: ProgramReloadRequest?
+    #endif
     @State private var reloadGeneration = 0
     @State private var hasAttemptedLoad = false
     @State private var hasConfiguredInitialAppearance = false
@@ -181,6 +184,9 @@ struct ProgramGuideView: View {
     var body: some View {
         GeometryReader { geo in
             mainView()
+                #if os(macOS)
+                    .isolatedScrollContent()
+                #endif
                 .safeAreaInset(edge: .top, spacing: 0) {
                     controlsView()
                 }
@@ -204,6 +210,10 @@ struct ProgramGuideView: View {
                 }
                 .programGuideTitle()
                 .task(id: programReloadRequest) {
+                    #if os(macOS)
+                        // タブ復帰でもタスクが再開される。手動更新は常に再取得する。
+                        if let loadedRequest, loadedRequest == programReloadRequest { return }
+                    #endif
                     await reloadPrograms()
                 }
                 .onChange(of: manager.services) { _, _ in
@@ -895,6 +905,9 @@ struct ProgramGuideView: View {
             isLoading = false
             return
         }
+        #if os(macOS)
+            loadedRequest = nil
+        #endif
         guard request.isCacheReady else {
             isLoading = false
             if !channels.isEmpty { channels = [] }
@@ -933,6 +946,9 @@ struct ProgramGuideView: View {
             request == programReloadRequest
         else { return }
 
+        #if os(macOS)
+            if !fetchedPrograms.isEmpty, !result.isEmpty { loadedRequest = request }
+        #endif
         hasAttemptedLoad = true
         if channels != result { channels = result }
         updateDisplayChannels()

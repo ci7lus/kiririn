@@ -108,6 +108,9 @@ struct ServerRecordsView: View {
                 }
             }
         }
+        #if os(macOS)
+            .isolatedScrollContent()
+        #endif
         .modifier(
             RecordsSearchableModifier(
                 isEnabled: showsSearch,
@@ -318,6 +321,21 @@ struct RecordDownloadView: View {
     @State private var deletingRecordIDs: Set<String> = []
     #if os(macOS)
         @Environment(\.openWindow) private var openWindow
+        @Environment(\.isTabActive) private var isTabActive
+        @State private var positionCacheID: ObjectIdentifier?
+
+        private struct PositionQuery: Equatable {
+            let cacheID: ObjectIdentifier
+            let saveToken: Int
+        }
+
+        private var positionQuery: PositionQuery? {
+            guard isTabActive, let cache = AppModel.shared.cacheStore else { return nil }
+            return PositionQuery(
+                cacheID: ObjectIdentifier(cache), saveToken: cache.playbackPositionSaveToken)
+        }
+    #else
+        private var positionQuery: Int? { AppModel.shared.cacheStore?.playbackPositionSaveToken }
     #endif
 
     var visibleRecords: [LocalRecordItem] {
@@ -370,6 +388,9 @@ struct RecordDownloadView: View {
                 }
             }
         }
+        #if os(macOS)
+            .isolatedScrollContent()
+        #endif
         .modifier(
             RecordsSearchableModifier(
                 isEnabled: showsSearch,
@@ -382,7 +403,16 @@ struct RecordDownloadView: View {
                 await loadPlaybackPositions()
             }
         }
-        .task(id: AppModel.shared.cacheStore?.playbackPositionSaveToken) {
+        .task(id: positionQuery) {
+            #if os(macOS)
+                guard let positionQuery else { return }
+                if positionCacheID != positionQuery.cacheID {
+                    positionLoadToken = nil
+                    positionCacheID = positionQuery.cacheID
+                } else if positionLoadToken == positionQuery.saveToken {
+                    return
+                }
+            #endif
             if recordDownloadManager.localRecords.isEmpty {
                 await recordDownloadManager.reloadLocalRecords()
             }
