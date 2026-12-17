@@ -79,6 +79,35 @@ struct ServerRecordsTests {
         #expect(manager.loadingTaskCount == 1)
     }
 
+    @Test func cancelledSearchCannotAppendToPreviousResults() async {
+        let provider = RecordsProvider()
+        let manager = manager(with: provider)
+        let model = RecordsViewModel()
+        model.searchText = "A"
+        provider.page = RecordsResult(records: [record("A-1")], nextPageToken: "20")
+        await model.loadRecords(manager: manager, serverId: "server", reset: true)
+        model.scrolledRecordId = "A-1"
+
+        model.searchText = "B"
+        provider.onFetch = { _ in throw URLError(.cancelled) }
+        await model.loadRecords(manager: manager, serverId: "server", reset: true, force: true)
+        #expect(!Task.isCancelled)
+        #expect(!model.hasLoadedRecords(for: "B"))
+        #expect(model.scrolledRecordId == "A-1")
+
+        provider.onFetch = nil
+        provider.page = RecordsResult(records: [record("B-21")], nextPageToken: nil)
+        await model.loadRecords(manager: manager, serverId: "server")
+        #expect(model.records.map(\.id) == ["A-1"])
+
+        provider.page = RecordsResult(records: [record("B-1")], nextPageToken: "20")
+        await model.loadRecords(manager: manager, serverId: "server", reset: true, force: true)
+        #expect(model.hasLoadedRecords(for: "B"))
+        provider.page = RecordsResult(records: [record("B-21")], nextPageToken: nil)
+        await model.loadRecords(manager: manager, serverId: "server")
+        #expect(model.records.map(\.id) == ["B-1", "B-21"])
+    }
+
     @Test func scrollPositionFollowsPageOrderAndIgnoresRemovedRows() async {
         let provider = RecordsProvider()
         let manager = manager(with: provider)

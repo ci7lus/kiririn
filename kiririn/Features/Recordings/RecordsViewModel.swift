@@ -32,6 +32,7 @@ class RecordsViewModel {
     var scrolledRecordId: String?
     var hasRestoredScroll = false
 
+    private var loadedSearchText: String?
     private var pageToken: String?
     private let limit = 20
     @ObservationIgnored private var rowStates: [String: RecordRowState] = [:]
@@ -227,6 +228,10 @@ class RecordsViewModel {
         }
     }
 
+    func hasLoadedRecords(for query: String) -> Bool {
+        searchText == query && loadedSearchText == query
+    }
+
     func loadRecords(
         manager: ServerManager, serverId: String, reset: Bool = false, force: Bool = false
     ) async {
@@ -237,6 +242,8 @@ class RecordsViewModel {
             }
             if Task.isCancelled { return }
         }
+        let query = searchText
+        guard reset || loadedSearchText == query else { return }
         let previousPageToken = pageToken
         let previousHasMore = hasMore
         let previousScrolledRecordID = scrolledRecordId
@@ -244,6 +251,7 @@ class RecordsViewModel {
         let previousErrorMessage = errorMessage
 
         if reset {
+            loadedSearchText = nil
             pageToken = nil
             hasMore = true
             scrolledRecordId = nil
@@ -266,13 +274,14 @@ class RecordsViewModel {
                 serverId: serverId,
                 pageToken: pageToken,
                 limit: limit,
-                keyword: searchText.isEmpty ? nil : searchText
+                keyword: query.isEmpty ? nil : query
             )
             try Task.checkCancellation()
             let page = result.records.filter { $0.serverId == serverId }
             prepareRowStates(for: page, reset: reset)
             if reset {
                 records = page
+                loadedSearchText = query
             } else {
                 records.append(contentsOf: page)
             }

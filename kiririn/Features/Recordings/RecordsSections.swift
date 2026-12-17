@@ -11,13 +11,18 @@ struct ServerRecordsView: View {
 
     let viewModel: RecordsViewModel
     @State private var searchDebounceTask: Task<Void, Never>?
-    @State private var hasCompletedInitialLoad = false
+    // サーバーを選び直すとモデルは再利用されるが、一覧は再取得する。
+    @State private var hasRequestedFirstPage = false
     // 表示中のIDの変更で一覧全体が更新されないようにする。
     private final class VisibleRows {
         var ids = Set<String>()
     }
     @State private var visibleRows = VisibleRows()
     @Environment(\.isTabActive) private var isTabActive
+
+    private var hasLoadedCurrentSearch: Bool {
+        hasRequestedFirstPage && viewModel.hasLoadedRecords(for: searchText)
+    }
 
     var body: some View {
         let visibleRecords = manager.isServerEnabled(serverId) ? viewModel.records : []
@@ -64,9 +69,11 @@ struct ServerRecordsView: View {
                                 }
                                 .task(id: isTabActive) {
                                     guard isTabActive,
-                                        record.id == viewModel.records.last?.id
+                                        record.id == viewModel.records.last?.id,
+                                        hasLoadedCurrentSearch
                                     else { return }
-                                    await loadRecords(reset: false)
+                                    await viewModel.loadRecords(
+                                        manager: manager, serverId: serverId)
                                 }
                                 .onAppear {
                                     visibleRows.ids.insert(record.id)
@@ -108,6 +115,7 @@ struct ServerRecordsView: View {
             )
         )
         .onChange(of: searchText) { _, _ in
+            guard isTabActive else { return }
             scheduleSearch()
         }
         .onChange(of: refreshTrigger) { _, _ in
@@ -122,12 +130,8 @@ struct ServerRecordsView: View {
                 viewModel.cancelPendingThumbnailLoads()
                 return
             }
-            viewModel.searchText = searchText
-            guard !hasCompletedInitialLoad else { return }
-            await viewModel.loadRecords(
-                manager: manager, serverId: serverId, reset: true, force: true)
-            guard !Task.isCancelled else { return }
-            hasCompletedInitialLoad = true
+            guard !hasLoadedCurrentSearch else { return }
+            await loadFirstPage()
         }
         .background {
             RecordsPositionSync(
@@ -160,30 +164,22 @@ struct ServerRecordsView: View {
             do {
                 try await Task.sleep(for: .milliseconds(500))
                 guard !Task.isCancelled else { return }
-                await loadRecords(reset: true)
+                await loadFirstPage()
             } catch {}
         }
-    }
-
-    private func loadRecords(reset: Bool) async {
-        viewModel.searchText = searchText
-        await viewModel.loadRecords(
-            manager: manager,
-            serverId: serverId,
-            reset: reset
-        )
     }
 
     private func refreshRecords() async {
         searchDebounceTask?.cancel()
         searchDebounceTask = nil
+        await loadFirstPage()
+    }
+
+    private func loadFirstPage() async {
+        hasRequestedFirstPage = true
         viewModel.searchText = searchText
         await viewModel.loadRecords(
-            manager: manager,
-            serverId: serverId,
-            reset: true,
-            force: true
-        )
+            manager: manager, serverId: serverId, reset: true, force: true)
     }
 }
 
