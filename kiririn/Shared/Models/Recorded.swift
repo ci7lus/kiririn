@@ -2,7 +2,7 @@ import ARIBStandardKit
 import Foundation
 import OrderedCollections
 
-nonisolated struct Recorded: Codable, Identifiable, Sendable {
+nonisolated struct Recorded: Codable, Identifiable, Equatable, Sendable {
     var id: String
     var name: String
     var desc: String?
@@ -76,7 +76,7 @@ nonisolated struct Recorded: Codable, Identifiable, Sendable {
     }
 }
 
-nonisolated struct RecordedVariant: Codable, Identifiable, Sendable {
+nonisolated struct RecordedVariant: Codable, Identifiable, Equatable, Sendable {
     var id: String
     var name: String
 }

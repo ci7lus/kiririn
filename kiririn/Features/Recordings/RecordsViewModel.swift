@@ -6,6 +6,7 @@ final class RecordRowState {
     fileprivate(set) var thumbnailData: Data?
     fileprivate(set) var isThumbnailFailed = false
     fileprivate(set) var playbackPosition: Float?
+    @ObservationIgnored fileprivate var index: Int?
     @ObservationIgnored fileprivate var playableID: String?
     @ObservationIgnored fileprivate weak var playbackPositionCacheStore: CacheStore?
     @ObservationIgnored fileprivate var playbackPositionLoadToken: Int?
@@ -18,7 +19,10 @@ final class RecordRowState {
 @Observable
 class RecordsViewModel {
     private let logger = Logging.Logger(label: "RecordsViewModel")
-    private(set) var records: [Recorded] = []
+    private(set) var records: [Recorded] = [] {
+        didSet { recordsRevision &+= 1 }
+    }
+    private(set) var recordsRevision = 0
     var isLoading = false
     var hasMore = true
     var searchText = ""
@@ -34,6 +38,7 @@ class RecordsViewModel {
     @ObservationIgnored private var playbackPositionRequestID: UUID?
     @ObservationIgnored private weak var lastPositionCacheStore: CacheStore?
     @ObservationIgnored private var lastPositionSaveToken: Int?
+    @ObservationIgnored private var lastPositionRecordsRevision: Int?
 
     private func isCancellationError(_ error: Error) -> Bool {
         if error is CancellationError {
@@ -46,20 +51,34 @@ class RecordsViewModel {
         return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
     }
 
+    private func recordKey(serverId: String, id: String) -> String {
+        "\(serverId)-\(id)"
+    }
+
     private func recordKey(for record: Recorded) -> String {
-        "\(record.serverId)-\(record.id)"
+        recordKey(serverId: record.serverId, id: record.id)
+    }
+
+    func updateScrollPosition(visibleIDs: Set<String>, serverId: String) {
+        guard hasRestoredScroll else { return }
+        let first = visibleIDs.lazy.compactMap { id in
+            self.rowStates[self.recordKey(serverId: serverId, id: id)]?.index
+        }.min()
+        if let first, records.indices.contains(first), scrolledRecordId != records[first].id {
+            scrolledRecordId = records[first].id
+        }
     }
 
     func rowState(for record: Recorded) -> RecordRowState {
         let key = recordKey(for: record)
         if let state = rowStates[key] { return state }
-        let state = RecordRowState(playableID: record.playableID)
-        rowStates[key] = state
-        return state
+        // 再読み込み直後に古い行が評価されても、削除済みの状態を再登録しない。
+        return RecordRowState(playableID: record.playableID)
     }
 
     private func prepareRowStates(for records: [Recorded], reset: Bool) {
-        for record in records {
+        let start = reset ? 0 : self.records.count
+        for (offset, record) in records.enumerated() {
             let key = recordKey(for: record)
             let playableID = record.playableID
             if let state = rowStates[key] {
@@ -73,6 +92,7 @@ class RecordsViewModel {
             } else {
                 rowStates[key] = RecordRowState(playableID: playableID)
             }
+            rowStates[key]?.index = start + offset
         }
         if reset {
             let validKeys = Set(records.map { recordKey(for: $0) })
@@ -87,6 +107,13 @@ class RecordsViewModel {
 
     func loadPlaybackPositionsIfNeeded(cacheStore: CacheStore) async {
         guard !Task.isCancelled else { return }
+        let revision = recordsRevision
+        let saveToken = cacheStore.playbackPositionSaveToken
+        if lastPositionCacheStore === cacheStore, lastPositionRecordsRevision == revision,
+            lastPositionSaveToken == saveToken
+        {
+            return
+        }
         let requestID = UUID()
         playbackPositionRequestID = requestID
         defer {
@@ -94,7 +121,6 @@ class RecordsViewModel {
                 playbackPositionRequestID = nil
             }
         }
-        let saveToken = cacheStore.playbackPositionSaveToken
         if lastPositionCacheStore === cacheStore,
             let previousToken = lastPositionSaveToken,
             previousToken &+ 1 == saveToken,
@@ -150,10 +176,11 @@ class RecordsViewModel {
             }
         }
         guard !Task.isCancelled, playbackPositionRequestID == requestID,
-            cacheStore.playbackPositionSaveToken == saveToken
+            recordsRevision == revision, cacheStore.playbackPositionSaveToken == saveToken
         else { return }
         lastPositionCacheStore = cacheStore
         lastPositionSaveToken = saveToken
+        lastPositionRecordsRevision = revision
     }
 
     func loadThumbnailIfNeeded(for record: Recorded, manager: ServerManager) async {
@@ -241,11 +268,12 @@ class RecordsViewModel {
                 keyword: searchText.isEmpty ? nil : searchText
             )
             try Task.checkCancellation()
-            prepareRowStates(for: result.records, reset: reset)
+            let page = result.records.filter { $0.serverId == serverId }
+            prepareRowStates(for: page, reset: reset)
             if reset {
-                records = result.records
+                records = page
             } else {
-                records.append(contentsOf: result.records)
+                records.append(contentsOf: page)
             }
             pageToken = result.nextPageToken
             hasMore = result.nextPageToken != nil
