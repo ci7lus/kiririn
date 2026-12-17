@@ -23,7 +23,7 @@ struct ServerRecordsView: View {
         let visibleRecords = manager.isServerEnabled(serverId) ? viewModel.records : []
         VStack(spacing: 0) {
             Group {
-                if viewModel.isLoading && visibleRecords.isEmpty {
+                if visibleRecords.isEmpty && viewModel.isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if visibleRecords.isEmpty {
@@ -77,15 +77,15 @@ struct ServerRecordsView: View {
                                     updateScrollPosition()
                                 }
                             }
-
-                            if viewModel.isLoading {
-                                HStack {
-                                    Spacer()
-                                    ProgressView()
-                                    Spacer()
-                                }
-                                .listRowSeparator(.hidden)
-                            }
+                        }
+                        #if os(macOS)
+                            // サムネイルと上下4ptずつの余白を含めて、未表示の行の高さを見積もる。
+                            .environment(
+                                \.defaultMinListRowHeight, RecordRowView.thumbnailSize.height + 8)
+                        #endif
+                        .overlay(alignment: .bottom) {
+                            RecordsPageProgress(viewModel: viewModel)
+                                .allowsHitTesting(false)
                         }
                         .refreshable {
                             await refreshRecords()
@@ -184,6 +184,31 @@ struct ServerRecordsView: View {
             reset: true,
             force: true
         )
+    }
+}
+
+private struct RecordsPageProgress: View {
+    let viewModel: RecordsViewModel
+    @State private var isVisible = false
+
+    var body: some View {
+        ZStack {
+            if isVisible {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("録画一覧を読み込み中")
+                    .padding(10)
+                    .background(.regularMaterial, in: Circle())
+                    .padding(.bottom, 8)
+            }
+        }
+        .task(id: viewModel.isLoadingNextPage) {
+            isVisible = false
+            guard viewModel.isLoadingNextPage else { return }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, viewModel.isLoadingNextPage else { return }
+            isVisible = true
+        }
     }
 }
 

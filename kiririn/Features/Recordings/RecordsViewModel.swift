@@ -24,6 +24,7 @@ class RecordsViewModel {
     }
     private(set) var recordsRevision = 0
     var isLoading = false
+    var isLoadingNextPage: Bool { isLoading && pageToken != nil }
     var hasMore = true
     var searchText = ""
     var errorTitle: String?

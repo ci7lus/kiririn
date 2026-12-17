@@ -26,6 +26,59 @@ struct ServerRecordsTests {
         return manager
     }
 
+    @Test func onlyInitialLoadAndReloadShowGlobalProgress() async {
+        let provider = RecordsProvider()
+        let manager = manager(with: provider)
+        let model = RecordsViewModel()
+        var requests: [String?] = []
+        provider.onFetch = { token in
+            requests.append(token)
+            #expect(model.isLoading)
+            #expect(model.isLoadingNextPage == (token != nil))
+            #expect(manager.isDataLoading == (token == nil))
+        }
+        defer { provider.onFetch = nil }
+
+        provider.page = RecordsResult(records: [record("1")], nextPageToken: "next")
+        await model.loadRecords(manager: manager, serverId: "server", reset: true)
+        #expect(!manager.isDataLoading)
+        provider.page = RecordsResult(records: [record("2")], nextPageToken: "more")
+        await model.loadRecords(manager: manager, serverId: "server")
+        #expect(!model.isLoadingNextPage)
+        #expect(model.records.map(\.id) == ["1", "2"])
+        await model.loadRecords(manager: manager, serverId: "server", reset: true)
+        #expect(requests == [nil, "next", nil])
+        #expect(!manager.isDataLoading)
+    }
+
+    @Test func cancelledPageKeepsOtherLoadingAndScrollPosition() async {
+        let provider = RecordsProvider()
+        let manager = manager(with: provider)
+        let model = RecordsViewModel()
+        provider.page = RecordsResult(records: [record("1")], nextPageToken: "next")
+        await model.loadRecords(manager: manager, serverId: "server", reset: true)
+        model.scrolledRecordId = "1"
+        manager.loadingTaskCount = 1
+        provider.onFetch = { token in
+            #expect(token == "next")
+            #expect(manager.loadingTaskCount == 1)
+            throw CancellationError()
+        }
+        await model.loadRecords(manager: manager, serverId: "server")
+        provider.onFetch = nil
+        #expect(!model.isLoading)
+        #expect(!model.isLoadingNextPage)
+        #expect(model.hasMore)
+        #expect(manager.loadingTaskCount == 1)
+        #expect(model.scrolledRecordId == "1")
+
+        provider.page = RecordsResult(records: [record("2")], nextPageToken: nil)
+        await model.loadRecords(manager: manager, serverId: "server")
+        #expect(model.records.map(\.id) == ["1", "2"])
+        #expect(model.scrolledRecordId == "1")
+        #expect(manager.loadingTaskCount == 1)
+    }
+
     @Test func scrollPositionFollowsPageOrderAndIgnoresRemovedRows() async {
         let provider = RecordsProvider()
         let manager = manager(with: provider)
@@ -138,6 +191,7 @@ struct ServerRecordsTests {
 @MainActor
 private final class RecordsProvider: @MainActor RecordingServerProvider {
     var page = RecordsResult(records: [], nextPageToken: nil)
+    var onFetch: ((String?) throws -> Void)?
 
     func checkConnection() async throws -> String? { nil }
     func fetchHeaders() async throws -> [String: String] { [:] }
@@ -145,7 +199,8 @@ private final class RecordsProvider: @MainActor RecordingServerProvider {
     func fetchRecords(pageToken: String?, limit: Int, keyword: String?) async throws
         -> RecordsResult
     {
-        page
+        try onFetch?(pageToken)
+        return page
     }
     func fetchRecord(id: String) async throws -> Recorded { throw CocoaError(.featureUnsupported) }
     func fetchRecordThumbnail(id: String) async throws -> Data? { nil }
