@@ -14,6 +14,7 @@ struct RecordsListView: View {
     @State private var refreshTrigger = 0
     #if os(macOS)
         @Environment(\.openWindow) private var openWindow
+        let keepToolbarItems: Bool
     #else
         @State private var serverLabelWidth: CGFloat?
     #endif
@@ -37,7 +38,7 @@ struct RecordsListView: View {
     }
 
     var body: some View {
-        recordsContent
+        recordsPane
             #if os(iOS)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                     // 中央のラベルが追加ボタンに重ならないよう左右に同じ幅を確保する。
@@ -51,43 +52,17 @@ struct RecordsListView: View {
             .onChange(of: recordingServerIds) { _, _ in
                 ensureSelectedServer()
             }
-            .toolbar {
-                if showsTabNavigation {
+            #if os(iOS)
+                .toolbar {
                     if let serverId = currentServerId {
                         ToolbarItem(placement: .principal) {
                             serverSelector(for: serverId)
-                                .padding(.horizontal, serverPickerHorizontalPadding)
+                            .padding(.horizontal, 2)
                         }
                     }
-                    #if os(macOS)
-                        ToolbarItem(placement: .automatic) {
-                            Button {
-                                refreshTrigger += 1
-                            } label: {
-                                Label("再読込", systemImage: "arrow.clockwise")
-                            }
-                            .help("録画一覧を再読込")
-                        }
-                    #endif
-                    ToolbarItem(placement: addMenuPlacement) {
-                        Menu {
-                            Button {
-                                showingFilePicker = true
-                            } label: {
-                                Label("ファイルから再生", systemImage: "doc")
-                            }
-                            Button {
-                                urlInputText = ""
-                                showingURLInput = true
-                            } label: {
-                                Label("URLから再生", systemImage: "link")
-                            }
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                    }
+                    ToolbarItem(placement: addMenuPlacement) { addMenu }
                 }
-            }
+            #endif
             .fileImporter(
                 isPresented: $showingFilePicker,
                 allowedContentTypes: PlayableMediaUTTypes.allowedContentTypes,
@@ -106,6 +81,85 @@ struct RecordsListView: View {
             } message: {
                 Text("動画のURLを入力してください")
             }
+    }
+
+    @ViewBuilder
+    private var recordsPane: some View {
+        #if os(macOS)
+            recordsContent
+                .toolbar {
+                    if let serverId = currentServerId {
+                        recordingItem(.principal) {
+                            serverSelector(for: serverId)
+                                .padding(.horizontal, 4)
+                        }
+                    }
+                    recordingItem(.automatic) {
+                        Button {
+                            refreshTrigger += 1
+                        } label: {
+                            Label("再読込", systemImage: "arrow.clockwise")
+                        }
+                        .help("録画一覧を再読込")
+                    }
+                    recordingItem(addMenuPlacement) {
+                        addMenu
+                            .help("ファイルまたはURLから再生")
+                    }
+                }
+        #else
+            recordsContent
+        #endif
+    }
+
+    #if os(macOS)
+        @ToolbarContentBuilder
+        private func recordingItem<Content: View>(
+            _ placement: ToolbarItemPlacement, @ViewBuilder content: () -> Content
+        ) -> some ToolbarContent {
+            if #available(macOS 26, *), showsTabNavigation || keepToolbarItems {
+                // 設定のトップ画面では項目を残し、往復のたびにツールバーが再配置されるのを防ぐ。
+                // 他の画面では、その画面の操作に必要な幅を空ける。
+                let active = showsTabNavigation
+                let control = content()
+                ToolbarItem(placement: placement) {
+                    control
+                        .fixedSize()
+                        .frame(minWidth: 36, minHeight: 36)
+                        .glassEffect(.regular.interactive())
+                        .padding(.horizontal, 3)
+                        .disabled(!active)
+                        .allowsHitTesting(active)
+                        .accessibilityHidden(!active)
+                        .opacity(active ? 1 : 0)
+                        // 幅がゼロだとAppKitが項目のサイズを決められない。
+                        .frame(width: active ? nil : 1)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            } else if showsTabNavigation {
+                let control = content()
+                ToolbarItem(placement: placement) { control }
+            }
+        }
+    #endif
+
+    private var addMenu: some View {
+        Menu {
+            Button {
+                showingFilePicker = true
+            } label: {
+                Label("ファイルから再生", systemImage: "doc")
+            }
+            Button {
+                urlInputText = ""
+                showingURLInput = true
+            } label: {
+                Label("URLから再生", systemImage: "link")
+            }
+        } label: {
+            Image(systemName: "plus")
+        }
+        .accessibilityLabel("ファイルまたはURLから再生")
     }
 
     @ViewBuilder
@@ -197,15 +251,6 @@ struct RecordsListView: View {
             }
         }
     #endif
-
-    private var serverPickerHorizontalPadding: CGFloat {
-        #if os(macOS)
-            if #available(macOS 26, *) {
-                return 4
-            }
-        #endif
-        return 2
-    }
 
     private var selectedServerBinding: Binding<String> {
         Binding(

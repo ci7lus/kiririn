@@ -48,6 +48,22 @@ struct ProgramGuideNavigationTests {
         #expect(cursor.indices(in: [channel("A", starts: [60])]) == nil)
     }
 
+    @Test func arrowKeysStartFromTheTappedProgramAndTime() throws {
+        let a = channel("A", starts: [0, 30, 60, 90])
+        let b = channel("B", starts: [-30, 120, 150])
+        let column = ProgramChannelColumnView(
+            channel: b, timelineStart: date(0), timelineEnd: date(180), minuteHeight: 2.5,
+            width: 220, totalHeight: 450,
+            visibleRange: ProgramGuideVisibleRange(start: date(0), end: date(180)),
+            onProgramTapped: { _, _ in })
+        let tap = try #require(column.selection(atY: 75 * 2.5, in: column.visibleProgramIndices))
+        let cursor = ProgramGuideCursor(channel: b, program: tap.program, time: tap.time)
+        #expect(cursor.programID == b.programs[0].id)
+        #expect(cursor.time == date(75))
+        #expect(cursor.moving(.leftArrow, in: [a, b])?.programID == "A-60")
+        #expect(cursor.moving(.downArrow, in: [a, b])?.programID == "B-120")
+    }
+
     @Test func gapsDoNotSelectAnEndedOrFutureProgram() throws {
         let a = channel("A", starts: [0, 90])
         let b = channel("B", starts: [10, 30, 60])
@@ -70,11 +86,11 @@ struct ProgramGuideNavigationTests {
             timelineStart: date(0), timelineEnd: date(60), minuteHeight: 2.5,
             width: 220, totalHeight: 150,
             visibleRange: ProgramGuideVisibleRange(start: date(0), end: date(60)),
-            onProgramTapped: { _ in }
+            onProgramTapped: { _, _ in }
         )
-        #expect(column.program(atY: 74, in: [0, 1])?.id == programs[0].id)
-        #expect(column.program(atY: 75, in: [0, 1])?.id == programs[1].id)
-        #expect(column.program(atY: 150, in: [0, 1]) == nil)
+        #expect(column.selection(atY: 74, in: [0, 1])?.program.id == programs[0].id)
+        #expect(column.selection(atY: 75, in: [0, 1])?.program.id == programs[1].id)
+        #expect(column.selection(atY: 150, in: [0, 1]) == nil)
     }
 
     @Test func clippedProgramsAndUnknownEndTimesMatchTheGrid() {
@@ -86,6 +102,66 @@ struct ProgramGuideNavigationTests {
         #expect(label.contains("終了時刻未定"))
         #expect(label.contains("[字]番組"))
     }
+
+    #if os(macOS)
+        @Test func scrollingKeepsSharedTilesAtTheSameTimes() {
+            let start = date(10)
+            let end = date(430)
+            let shared = [
+                ProgramGuideVisibleRange(start: date(130), end: date(250)),
+                ProgramGuideVisibleRange(start: date(250), end: date(370)),
+            ]
+            func tiles(offset: CGFloat) -> [ProgramGuideVisibleRange] {
+                ProgramGuideVisibleRange.make(
+                    timelineStart: start, timelineEnd: end, minuteHeight: 1,
+                    verticalScrollOffset: offset, viewportHeight: 252, sectionHeaderHeight: 52
+                ).columnTiles
+            }
+            #expect(
+                tiles(offset: 110) == [ProgramGuideVisibleRange(start: start, end: date(130))]
+                    + shared)
+            #expect(
+                tiles(offset: 240) == shared + [
+                    ProgramGuideVisibleRange(start: date(370), end: end)
+                ])
+        }
+
+        @Test func zoomedTilesSharePixelAlignedEdges() {
+            let range = ProgramGuideVisibleRange(start: date(0), end: date(1440))
+            let tiles = range.columnTiles
+            for scale: CGFloat in [1, 2] {
+                for height: CGFloat in [2.5, 3.137, 9] {
+                    var end: CGFloat = 0
+                    for tile in tiles {
+                        let bounds = tile.columnBounds(
+                            from: range.start, minuteHeight: height, displayScale: scale)
+                        #expect(bounds.lowerBound == end)
+                        end = bounds.upperBound
+                        #expect(end * scale == (end * scale).rounded())
+                    }
+                    #expect(end == (1440 * height * scale).rounded() / scale)
+                }
+            }
+        }
+
+        @Test func aLongProgramHasOneSelectionAcrossTileBoundaries() {
+            let station = channel("A", starts: [0, 118, 505, 600])
+            let range = ProgramGuideVisibleRange(start: date(120), end: date(600))
+            for height: CGFloat in [2.5, 3.137, 9] {
+                let column = ProgramChannelColumnView(
+                    channel: station, timelineStart: date(0), timelineEnd: date(720),
+                    minuteHeight: height, width: 220, totalHeight: 720 * height,
+                    visibleRange: range, onProgramTapped: { _, _ in })
+                let indices = column.visibleProgramIndices
+                #expect(indices == [1, 2])
+                for minute: CGFloat in [120, 240, 360, 480] {
+                    #expect(
+                        column.selection(atY: minute * height, in: indices)?.program.id == "A-118")
+                }
+                #expect(column.selection(atY: 505 * height, in: indices)?.program.id == "A-505")
+            }
+        }
+    #endif
 
     @Test func timeRangeShowsTheEndTimeOnlyWhenKnown() throws {
         var program = channel("放送局", starts: [0, 30]).programs[0]

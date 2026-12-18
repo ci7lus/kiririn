@@ -104,6 +104,7 @@ struct ContentView: View {
         @State private var selectedMacTab: AppTab? = .nowPlaying
         @State private var visitedMacTabs: Set<AppTab> = [.nowPlaying]
         @State private var settingsNavigationPath = NavigationPath()
+        @State private var isSettingsRootVisible = true
     #endif
     @Environment(\.scenePhase) private var scenePhase
     #if !os(macOS)
@@ -476,7 +477,9 @@ struct ContentView: View {
                         searchText: Bindable(appModel).recordingsSearchText,
                         showsNavigationTitle: true,
                         showsSearch: true,
-                        playerState: playerState
+                        playerState: playerState,
+                        keepToolbarItems: selectedMacTab == .settings && isSettingsRootVisible
+                            && settingsNavigationPath.isEmpty
                     )
                 }
             case .capture:
@@ -496,6 +499,8 @@ struct ContentView: View {
                         pluginStore: pluginStore,
                         playerState: playerState
                     )
+                    .onAppear { isSettingsRootVisible = true }
+                    .onDisappear { isSettingsRootVisible = false }
                     .navigationDestination(for: SettingsNavigationDestination.self) {
                         destination in
                         switch destination {

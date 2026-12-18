@@ -103,6 +103,8 @@
 				Features/Plugin/iOS/PluginEditableList.swift = (ios, );
 				Features/Plugin/macOS/PluginSelectionList.swift = (macos, );
 				Features/Plugin/macOS/PluginWindowView.swift = (macos, );
+				Features/ProgramGuide/ProgramGuideHorizontalScrollController.swift = (ios, );
+				Shared/UI/macOS/IsolatedScrollContent.swift = (macos, );
 				Shared/UI/macOS/WindowConfigurator.swift = (macos, );
 				Shared/UI/macOS/WindowReference.swift = (macos, );
 			};

@@ -1319,8 +1319,11 @@ class ServerManager {
         guard let provider = recordingProvider(for: serverId) else {
             throw ServerManagerError.recordingServerUnavailable
         }
-        loadingTaskCount += 1
-        defer { loadingTaskCount = max(0, loadingTaskCount - 1) }
+        // 追加ページの進捗は録画一覧の中だけに表示する。
+        if pageToken == nil { loadingTaskCount += 1 }
+        defer {
+            if pageToken == nil { loadingTaskCount = max(0, loadingTaskCount - 1) }
+        }
         do {
             return try await provider.fetchRecords(
                 pageToken: pageToken, limit: limit, keyword: keyword)

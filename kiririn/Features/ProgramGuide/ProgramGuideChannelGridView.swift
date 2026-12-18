@@ -14,6 +14,7 @@ struct ProgramGuideChannelGridView: View {
     let viewport: () -> CGRect
     let scrollTo: (CGPoint) -> Void
     @Binding var selectedProgram: ProgramSelection?
+    @State private var cursor: ProgramGuideCursor?
 
     var body: some View {
         let markerOffsets = timeMarkerOffsets
@@ -44,7 +45,8 @@ struct ProgramGuideChannelGridView: View {
                     width: channelColumnWidth,
                     totalHeight: timelineHeight,
                     visibleRange: viewportModel.visibleRange,
-                    onProgramTapped: { program in
+                    onProgramTapped: { program, time in
+                        cursor = ProgramGuideCursor(channel: channel, program: program, time: time)
                         selectedProgram = ProgramSelection(
                             program: program,
                             service: channel.service
@@ -64,7 +66,7 @@ struct ProgramGuideChannelGridView: View {
                     .zIndex(1800)
             }
         }
-        .modifier(ProgramGuideKeyboardNavigation(grid: self))
+        .modifier(ProgramGuideKeyboardNavigation(grid: self, cursor: $cursor))
     }
 
     private var gridWidth: CGFloat {

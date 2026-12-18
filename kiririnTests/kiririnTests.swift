@@ -405,7 +405,7 @@ struct KiririnTests {
                 start: timelineStart,
                 end: timelineEnd
             ),
-            onProgramTapped: { _ in }
+            onProgramTapped: { _, _ in }
         )
         let second = ProgramChannelColumnView(
             channel: GuideChannel(
@@ -419,7 +419,7 @@ struct KiririnTests {
                 start: timelineStart,
                 end: timelineEnd
             ),
-            onProgramTapped: { _ in }
+            onProgramTapped: { _, _ in }
         )
 
         #expect(first != second)
@@ -467,7 +467,11 @@ struct KiririnTests {
             sectionHeaderHeight: 52
         )
 
-        #expect(range.start == timelineStart.addingTimeInterval(180 * 60))
+        #if os(macOS)
+            #expect(range.start == timelineStart.addingTimeInterval(240 * 60))
+        #else
+            #expect(range.start == timelineStart.addingTimeInterval(180 * 60))
+        #endif
         #expect(range.end == timelineStart.addingTimeInterval(600 * 60))
     }
 
@@ -559,13 +563,20 @@ struct KiririnTests {
         )
         let model = ProgramGuideViewportModel(visibleRange: initial)
 
-        // 190ptスクロールすると下端は458ptに達し、450ptからの番組が8pt見える。
+        // 現在の描画範囲を8pt超える位置までスクロールする。
+        let initialBottom = initial.end.timeIntervalSince(start) / 60 * 2.5
+        let offset = initialBottom + 8 - (320 - 52)
         model.updateVerticalOffset(
-            190, timelineStart: start, timelineEnd: end, minuteHeight: 2.5,
+            offset, timelineStart: start, timelineEnd: end, minuteHeight: 2.5,
             viewportHeight: 320, sectionHeaderHeight: 52
         )
-        #expect(initial.end == start.addingTimeInterval(180 * 60))
-        #expect(model.visibleRange.end == start.addingTimeInterval(240 * 60))
+        #if os(macOS)
+            #expect(initial.end == start.addingTimeInterval(240 * 60))
+            #expect(model.visibleRange.end == start.addingTimeInterval(360 * 60))
+        #else
+            #expect(initial.end == start.addingTimeInterval(180 * 60))
+            #expect(model.visibleRange.end == start.addingTimeInterval(240 * 60))
+        #endif
     }
 
     @Test func programGuideVisibleRangeRefreshesNearBufferEdge() {
@@ -599,9 +610,10 @@ struct KiririnTests {
 
         #expect(needsRefresh)
         #expect(refreshedRange != initialRange)
-        #expect(
-            refreshedRange.end
-                == timelineStart.addingTimeInterval(510 * 60)
-        )
+        #if os(macOS)
+            #expect(refreshedRange.end == timelineStart.addingTimeInterval(480 * 60))
+        #else
+            #expect(refreshedRange.end == timelineStart.addingTimeInterval(510 * 60))
+        #endif
     }
 }

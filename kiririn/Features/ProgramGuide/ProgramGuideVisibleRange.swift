@@ -5,6 +5,29 @@ nonisolated struct ProgramGuideVisibleRange: Equatable, Sendable {
     let start: Date
     let end: Date
 
+    #if os(macOS)
+        private static let tileMinutes: CGFloat = 120
+
+        // 描画済みのCanvasを別の時刻に移動しないよう、開始時刻を固定する。
+        var columnTiles: [Self] {
+            let duration = TimeInterval(Self.tileMinutes * 60)
+            return stride(from: start, to: end, by: duration).map { time in
+                Self(start: time, end: min(time.addingTimeInterval(duration), end))
+            }
+        }
+
+        func columnBounds(from timelineStart: Date, minuteHeight: CGFloat, displayScale: CGFloat)
+            -> Range<CGFloat>
+        {
+            // 拡大率が端数でも隣のCanvasとの境界を同じピクセルにそろえる。
+            func position(_ date: Date) -> CGFloat {
+                let y = CGFloat(date.timeIntervalSince(timelineStart) / 60) * minuteHeight
+                return (y * displayScale).rounded() / displayScale
+            }
+            return position(start)..<position(end)
+        }
+    #endif
+
     static func make(
         timelineStart: Date,
         timelineEnd: Date,
@@ -22,23 +45,23 @@ nonisolated struct ProgramGuideVisibleRange: Equatable, Sendable {
         // 時間軸の原点と表示領域の上端はともに固定ヘッダーの直下にある。
         let visibleHeight = max(viewportHeight - sectionHeaderHeight, 0)
         let visibleTop = min(max(verticalScrollOffset, 0), timelineHeight)
-        let quantum = 30 * minuteHeight
-        let buffer = visibleHeight * 0.5
+        #if os(macOS)
+            // 2時間単位で外側に広がるため、拡大縮小時に画面外の描画を抑える。
+            let stepMinutes = tileMinutes
+            let buffer = visibleHeight * 0.25
+        #else
+            let stepMinutes: CGFloat = 30
+            let buffer = visibleHeight * 0.5
+        #endif
+        let quantum = stepMinutes * minuteHeight
         let bufferedTop = max(visibleTop - buffer, 0)
         let bufferedBottom = min(visibleTop + visibleHeight + buffer, timelineHeight)
-        let quantizedTop = floor(bufferedTop / quantum) * quantum
-        let quantizedBottom = min(
-            ceil(bufferedBottom / quantum) * quantum,
-            timelineHeight
-        )
-
+        let stepSeconds = TimeInterval(stepMinutes * 60)
+        let first = floor(bufferedTop / quantum)
+        let last = ceil(bufferedBottom / quantum)
         return Self(
-            start: timelineStart.addingTimeInterval(
-                TimeInterval(quantizedTop / minuteHeight) * 60
-            ),
-            end: timelineStart.addingTimeInterval(
-                TimeInterval(quantizedBottom / minuteHeight) * 60
-            )
+            start: timelineStart.addingTimeInterval(first * stepSeconds),
+            end: min(timelineStart.addingTimeInterval(last * stepSeconds), timelineEnd)
         )
     }
 

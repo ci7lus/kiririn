@@ -1,91 +1,26 @@
 import SwiftUI
 
-private struct RecordDateFormatKey: Equatable {
-    let date: Date?
-    let localeIdentifier: String
-    let calendarIdentifier: String
-    let timeZoneIdentifier: String
-}
-
 struct RecordRowView: View {
+    static let thumbnailSize = CGSize(width: 100, height: 56)
+
     let record: Recorded
-    let thumbnailData: Data?
-    let isThumbnailFailed: Bool
+    let thumbnail: RecordThumbnailSource
     let playbackPosition: Float?
     let downloadProgress: Double?
     let onCancelDownload: (() -> Void)?
     let manager: ServerManager
     let onTap: () -> Void
 
-    @State private var decodedThumbnail: Image?
-    @State private var formattedDate: String?
-    @Environment(\.calendar) private var calendar
-    @Environment(\.locale) private var locale
-
-    private var dateFormatKey: RecordDateFormatKey {
-        RecordDateFormatKey(
-            date: record.displayDate,
-            localeIdentifier: locale.identifier,
-            calendarIdentifier: String(describing: calendar.identifier),
-            timeZoneIdentifier: calendar.timeZone.identifier
-        )
-    }
-
-    private var formattedDuration: String? {
-        guard let duration = record.duration, duration > 0 else { return nil }
-        return "\(Int(duration / 60))分"
-    }
-
     private var isLocalSaveInProgress: Bool {
         downloadProgress != nil
-    }
-
-    @ViewBuilder
-    private var playbackProgressBar: some View {
-        if let position = playbackPosition, position > 0.02, position < 0.98 {
-            GeometryReader { geo in
-                Rectangle()
-                    .fill(.tint.opacity(0.8))
-                    .frame(width: geo.size.width * CGFloat(position), height: 3)
-            }
-            .frame(height: 3)
-        }
-    }
-
-    @ViewBuilder
-    private var thumbnailView: some View {
-        ZStack(alignment: .bottom) {
-            if let decodedThumbnail {
-                Color.kiririnSecondarySystemBackground
-                    .overlay {
-                        decodedThumbnail
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .allowsHitTesting(false)
-                    }
-            } else if record.hasThumbnail && !isThumbnailFailed {
-                Color.kiririnSecondarySystemBackground
-                    .overlay {
-                        ProgressView().controlSize(.small)
-                    }
-            } else {
-                Color.kiririnTertiarySystemFill
-                    .overlay {
-                        Image(systemName: "film")
-                            .font(.title3)
-                            .foregroundStyle(.tertiary)
-                    }
-            }
-            playbackProgressBar
-        }
-        .frame(width: 100, height: 56)
-        .clipShape(.rect(cornerRadius: 8))
     }
 
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
-                thumbnailView
+                RecordThumbnailView(
+                    source: thumbnail, hasThumbnail: record.hasThumbnail,
+                    playbackPosition: playbackPosition)
 
                 VStack(alignment: .leading, spacing: 4) {
                     BroadcastLabel(record.name, .subheadline, weight: .medium)
@@ -99,19 +34,7 @@ struct RecordRowView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    if formattedDate != nil || formattedDuration != nil {
-                        HStack(spacing: 4) {
-                            if let date = formattedDate {
-                                Text(date)
-                            }
-                            if let dur = formattedDuration {
-                                Text("·")
-                                Text(dur)
-                            }
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    }
+                    RecordTimeLabel(date: record.displayDate, duration: record.duration)
 
                     if record.isRecording {
                         HStack(spacing: 4) {
@@ -147,22 +70,6 @@ struct RecordRowView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .task(id: thumbnailData) {
-            guard let data = thumbnailData else {
-                decodedThumbnail = nil
-                return
-            }
-            decodedThumbnail = await decodeRecordingsImage(from: data)
-        }
-        .task(id: dateFormatKey) {
-            guard let date = record.displayDate else {
-                formattedDate = nil
-                return
-            }
-            let value = await Self.formatDate(date, locale: locale, calendar: calendar)
-            guard !Task.isCancelled else { return }
-            formattedDate = value
-        }
         .contextMenu {
             if playbackPosition != nil, let playableID = record.playableID {
                 ResetPlaybackPositionMenuItem(playableID: playableID)
@@ -180,18 +87,113 @@ struct RecordRowView: View {
             }
         }
     }
+}
 
-    @concurrent
-    private nonisolated static func formatDate(
-        _ date: Date,
-        locale: Locale,
-        calendar: Calendar
-    ) async -> String {
-        var style = Date.FormatStyle.dateTime.year().month().day().weekday(.abbreviated)
-            .hour().minute()
-        style.locale = locale
-        style.calendar = calendar
-        return style.format(date)
+enum RecordThumbnailSource {
+    case server(RecordRowState)
+    case local(Data?)
+
+    var data: Data? {
+        switch self {
+        case .server(let state): state.thumbnailData
+        case .local(let data): data
+        }
+    }
+
+    var failed: Bool {
+        if case .server(let state) = self { return state.isThumbnailFailed }
+        return false
+    }
+}
+
+private struct RecordThumbnailView: View {
+    let source: RecordThumbnailSource
+    let hasThumbnail: Bool
+    let playbackPosition: Float?
+
+    @State private var decodedThumbnail: Image?
+    private let size = RecordRowView.thumbnailSize
+
+    var body: some View {
+        let thumbnailData = source.data
+        ZStack(alignment: .bottomLeading) {
+            if let decodedThumbnail {
+                Color.kiririnSecondarySystemBackground
+                    .overlay {
+                        decodedThumbnail
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .allowsHitTesting(false)
+                    }
+            } else if hasThumbnail && !source.failed {
+                Color.kiririnSecondarySystemBackground
+                    #if os(iOS)
+                        .overlay { ProgressView().controlSize(.small) }
+                    #endif
+            } else {
+                Color.kiririnTertiarySystemFill
+                    .overlay {
+                        Image(systemName: "film")
+                            .font(.title3)
+                            .foregroundStyle(.tertiary)
+                    }
+            }
+            if let position = playbackPosition, position > 0.02, position < 0.98 {
+                Rectangle()
+                    .fill(.tint.opacity(0.8))
+                    .frame(width: size.width * CGFloat(position), height: 3)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(.rect(cornerRadius: 8))
+        .task(id: thumbnailData) {
+            guard let data = thumbnailData else {
+                decodedThumbnail = nil
+                return
+            }
+            let image = await RecordRowCache.shared.thumbnail(from: data)
+            guard !Task.isCancelled else { return }
+            decodedThumbnail = image.map { Image(decorative: $0, scale: 1) }
+        }
+    }
+}
+
+private struct RecordTimeLabel: View {
+    let date: Date?
+    let duration: TimeInterval?
+
+    @State private var formattedDate: String?
+    @Environment(\.calendar) private var calendar
+    @Environment(\.locale) private var locale
+    @Environment(\.timeZone) private var timeZone
+
+    private var dateFormatKey: RecordDateFormatKey {
+        RecordDateFormatKey(
+            date: date, locale: locale, calendar: calendar, timeZone: timeZone)
+    }
+
+    private var formattedDuration: String? {
+        guard let duration, duration > 0 else { return nil }
+        return "\(Int(duration / 60))分"
+    }
+
+    var body: some View {
+        if date != nil || formattedDuration != nil {
+            HStack(spacing: 4) {
+                if let formattedDate { Text(formattedDate) }
+                if let formattedDuration {
+                    Text("·")
+                    Text(formattedDuration)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .task(id: dateFormatKey) {
+                let value = await RecordRowCache.shared.formattedDate(for: dateFormatKey)
+                guard !Task.isCancelled else { return }
+                formattedDate = value
+            }
+        }
     }
 }
 
@@ -220,8 +222,7 @@ struct RecordDownloadRowView: View {
             } else if item.downloadState == .downloaded {
                 RecordRowView(
                     record: record,
-                    thumbnailData: item.thumbnailData,
-                    isThumbnailFailed: false,
+                    thumbnail: .local(item.thumbnailData),
                     playbackPosition: playbackPosition,
                     downloadProgress: nil,
                     onCancelDownload: nil,
@@ -235,8 +236,7 @@ struct RecordDownloadRowView: View {
             } else {
                 RecordRowView(
                     record: record,
-                    thumbnailData: item.thumbnailData,
-                    isThumbnailFailed: false,
+                    thumbnail: .local(item.thumbnailData),
                     playbackPosition: nil,
                     downloadProgress: nil,
                     onCancelDownload: nil,

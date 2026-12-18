@@ -11,23 +11,24 @@ struct ServerRecordsView: View {
 
     let viewModel: RecordsViewModel
     @State private var searchDebounceTask: Task<Void, Never>?
-    @State private var hasCompletedInitialLoad = false
-    @State private var visibleIds: Set<String> = []
-    #if os(macOS)
-        @Environment(\.openWindow) private var openWindow
-    #endif
+    // サーバーを選び直すとモデルは再利用されるが、一覧は再取得する。
+    @State private var hasRequestedFirstPage = false
+    // 表示中のIDの変更で一覧全体が更新されないようにする。
+    private final class VisibleRows {
+        var ids = Set<String>()
+    }
+    @State private var visibleRows = VisibleRows()
     @Environment(\.isTabActive) private var isTabActive
 
-    private var visibleRecords: [Recorded] {
-        viewModel.records.filter {
-            $0.serverId == serverId && manager.isServerEnabled($0.serverId)
-        }
+    private var hasLoadedCurrentSearch: Bool {
+        hasRequestedFirstPage && viewModel.hasLoadedRecords(for: searchText)
     }
 
     var body: some View {
+        let visibleRecords = manager.isServerEnabled(serverId) ? viewModel.records : []
         VStack(spacing: 0) {
             Group {
-                if viewModel.isLoading && visibleRecords.isEmpty {
+                if visibleRecords.isEmpty && viewModel.isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if visibleRecords.isEmpty {
@@ -57,10 +58,10 @@ struct ServerRecordsView: View {
                                 ServerRecordRow(
                                     record: record,
                                     state: viewModel.rowState(for: record),
-                                    manager: manager
-                                ) {
-                                    playRecord(record)
-                                }
+                                    manager: manager,
+                                    playerState: playerState
+                                )
+                                .equatable()
                                 .task(id: isTabActive) {
                                     guard isTabActive else { return }
                                     await viewModel.loadThumbnailIfNeeded(
@@ -68,28 +69,30 @@ struct ServerRecordsView: View {
                                 }
                                 .task(id: isTabActive) {
                                     guard isTabActive,
-                                        record.id == visibleRecords.last?.id
+                                        record.id == viewModel.records.last?.id,
+                                        hasLoadedCurrentSearch
                                     else { return }
-                                    await loadRecords(reset: false)
+                                    await viewModel.loadRecords(
+                                        manager: manager, serverId: serverId)
                                 }
                                 .onAppear {
-                                    visibleIds.insert(record.id)
-                                    if viewModel.hasRestoredScroll { updateTopVisible() }
+                                    visibleRows.ids.insert(record.id)
+                                    updateScrollPosition()
                                 }
                                 .onDisappear {
-                                    visibleIds.remove(record.id)
-                                    if viewModel.hasRestoredScroll { updateTopVisible() }
+                                    visibleRows.ids.remove(record.id)
+                                    updateScrollPosition()
                                 }
                             }
-
-                            if viewModel.isLoading {
-                                HStack {
-                                    Spacer()
-                                    ProgressView()
-                                    Spacer()
-                                }
-                                .listRowSeparator(.hidden)
-                            }
+                        }
+                        #if os(macOS)
+                            // サムネイルと上下4ptずつの余白を含めて、未表示の行の高さを見積もる。
+                            .environment(
+                                \.defaultMinListRowHeight, RecordRowView.thumbnailSize.height + 8)
+                        #endif
+                        .overlay(alignment: .bottom) {
+                            RecordsPageProgress(viewModel: viewModel)
+                                .allowsHitTesting(false)
                         }
                         .refreshable {
                             await refreshRecords()
@@ -105,6 +108,9 @@ struct ServerRecordsView: View {
                 }
             }
         }
+        #if os(macOS)
+            .isolatedScrollContent()
+        #endif
         .modifier(
             RecordsSearchableModifier(
                 isEnabled: showsSearch,
@@ -112,6 +118,7 @@ struct ServerRecordsView: View {
             )
         )
         .onChange(of: searchText) { _, _ in
+            guard isTabActive else { return }
             scheduleSearch()
         }
         .onChange(of: refreshTrigger) { _, _ in
@@ -126,12 +133,8 @@ struct ServerRecordsView: View {
                 viewModel.cancelPendingThumbnailLoads()
                 return
             }
-            viewModel.searchText = searchText
-            guard !hasCompletedInitialLoad else { return }
-            await viewModel.loadRecords(
-                manager: manager, serverId: serverId, reset: true, force: true)
-            guard !Task.isCancelled else { return }
-            hasCompletedInitialLoad = true
+            guard !hasLoadedCurrentSearch else { return }
+            await loadFirstPage()
         }
         .background {
             RecordsPositionSync(
@@ -152,7 +155,92 @@ struct ServerRecordsView: View {
         }
     }
 
-    private func playRecord(_ record: Recorded) {
+    private func updateScrollPosition() {
+        // タブが隠れたときのレイアウト変更で復帰位置を上書きしない。
+        guard isTabActive else { return }
+        viewModel.updateScrollPosition(visibleIDs: visibleRows.ids, serverId: serverId)
+    }
+
+    private func scheduleSearch() {
+        searchDebounceTask?.cancel()
+        searchDebounceTask = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                await loadFirstPage()
+            } catch {}
+        }
+    }
+
+    private func refreshRecords() async {
+        searchDebounceTask?.cancel()
+        searchDebounceTask = nil
+        await loadFirstPage()
+    }
+
+    private func loadFirstPage() async {
+        hasRequestedFirstPage = true
+        viewModel.searchText = searchText
+        await viewModel.loadRecords(
+            manager: manager, serverId: serverId, reset: true, force: true)
+    }
+}
+
+private struct RecordsPageProgress: View {
+    let viewModel: RecordsViewModel
+    @State private var isVisible = false
+
+    var body: some View {
+        ZStack {
+            if isVisible {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("録画一覧を読み込み中")
+                    .padding(10)
+                    .background(.regularMaterial, in: Circle())
+                    .padding(.bottom, 8)
+            }
+        }
+        .task(id: viewModel.isLoadingNextPage) {
+            isVisible = false
+            guard viewModel.isLoadingNextPage else { return }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, viewModel.isLoadingNextPage else { return }
+            isVisible = true
+        }
+    }
+}
+
+private struct ServerRecordRow: View, Equatable {
+    let record: Recorded
+    let state: RecordRowState
+    let manager: ServerManager
+    let playerState: PlayerState
+    private let recordDownloadManager = RecordDownloadManager.shared
+    #if os(macOS)
+        @Environment(\.openWindow) private var openWindow
+    #endif
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.state === rhs.state && lhs.manager === rhs.manager
+            && lhs.playerState === rhs.playerState && lhs.record == rhs.record
+    }
+
+    var body: some View {
+        let downloadID = RecordDownloadManager.localRecordID(
+            serverId: record.serverId, recordID: record.id)
+        RecordRowView(
+            record: record,
+            thumbnail: .server(state),
+            playbackPosition: state.playbackPosition,
+            downloadProgress: recordDownloadManager.downloadProgressByItemId[downloadID],
+            onCancelDownload: { recordDownloadManager.cancelDownload(id: downloadID) },
+            manager: manager,
+            onTap: playRecord
+        )
+    }
+
+    private func playRecord() {
         guard let variant = record.variants.first,
             let provider = manager.recordingProvider(for: record.serverId)
         else { return }
@@ -170,66 +258,6 @@ struct ServerRecordsView: View {
             playerState.play(playable: playable)
         #endif
     }
-
-    private func updateTopVisible() {
-        guard let top = visibleRecords.first(where: { visibleIds.contains($0.id) }) else { return }
-        viewModel.scrolledRecordId = top.id
-    }
-
-    private func scheduleSearch() {
-        searchDebounceTask?.cancel()
-        searchDebounceTask = Task {
-            do {
-                try await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled else { return }
-                await loadRecords(reset: true)
-            } catch {}
-        }
-    }
-
-    private func loadRecords(reset: Bool) async {
-        viewModel.searchText = searchText
-        await viewModel.loadRecords(
-            manager: manager,
-            serverId: serverId,
-            reset: reset
-        )
-    }
-
-    private func refreshRecords() async {
-        searchDebounceTask?.cancel()
-        searchDebounceTask = nil
-        viewModel.searchText = searchText
-        await viewModel.loadRecords(
-            manager: manager,
-            serverId: serverId,
-            reset: true,
-            force: true
-        )
-    }
-}
-
-private struct ServerRecordRow: View {
-    let record: Recorded
-    let state: RecordRowState
-    let manager: ServerManager
-    let onTap: () -> Void
-    private let recordDownloadManager = RecordDownloadManager.shared
-
-    var body: some View {
-        let downloadID = RecordDownloadManager.localRecordID(
-            serverId: record.serverId, recordID: record.id)
-        RecordRowView(
-            record: record,
-            thumbnailData: state.thumbnailData,
-            isThumbnailFailed: state.isThumbnailFailed,
-            playbackPosition: state.playbackPosition,
-            downloadProgress: recordDownloadManager.downloadProgressByItemId[downloadID],
-            onCancelDownload: { recordDownloadManager.cancelDownload(id: downloadID) },
-            manager: manager,
-            onTap: onTap
-        )
-    }
 }
 
 private struct RecordsPositionSync: View {
@@ -238,15 +266,9 @@ private struct RecordsPositionSync: View {
     let isActive: Bool
 
     private struct Query: Equatable {
-        struct Record: Equatable {
-            let serverID: String
-            let recordID: String
-            let playableID: String?
-        }
-
         let cacheStoreID: ObjectIdentifier
         let saveToken: Int
-        let records: [Record]
+        let recordsRevision: Int
     }
 
     private var query: Query? {
@@ -254,9 +276,7 @@ private struct RecordsPositionSync: View {
         return Query(
             cacheStoreID: ObjectIdentifier(cacheStore),
             saveToken: cacheStore.playbackPositionSaveToken,
-            records: viewModel.records.map {
-                Query.Record(serverID: $0.serverId, recordID: $0.id, playableID: $0.playableID)
-            }
+            recordsRevision: viewModel.recordsRevision
         )
     }
 
@@ -301,6 +321,21 @@ struct RecordDownloadView: View {
     @State private var deletingRecordIDs: Set<String> = []
     #if os(macOS)
         @Environment(\.openWindow) private var openWindow
+        @Environment(\.isTabActive) private var isTabActive
+        @State private var positionCacheID: ObjectIdentifier?
+
+        private struct PositionQuery: Equatable {
+            let cacheID: ObjectIdentifier
+            let saveToken: Int
+        }
+
+        private var positionQuery: PositionQuery? {
+            guard isTabActive, let cache = AppModel.shared.cacheStore else { return nil }
+            return PositionQuery(
+                cacheID: ObjectIdentifier(cache), saveToken: cache.playbackPositionSaveToken)
+        }
+    #else
+        private var positionQuery: Int? { AppModel.shared.cacheStore?.playbackPositionSaveToken }
     #endif
 
     var visibleRecords: [LocalRecordItem] {
@@ -353,6 +388,9 @@ struct RecordDownloadView: View {
                 }
             }
         }
+        #if os(macOS)
+            .isolatedScrollContent()
+        #endif
         .modifier(
             RecordsSearchableModifier(
                 isEnabled: showsSearch,
@@ -365,7 +403,16 @@ struct RecordDownloadView: View {
                 await loadPlaybackPositions()
             }
         }
-        .task(id: AppModel.shared.cacheStore?.playbackPositionSaveToken) {
+        .task(id: positionQuery) {
+            #if os(macOS)
+                guard let positionQuery else { return }
+                if positionCacheID != positionQuery.cacheID {
+                    positionLoadToken = nil
+                    positionCacheID = positionQuery.cacheID
+                } else if positionLoadToken == positionQuery.saveToken {
+                    return
+                }
+            #endif
             if recordDownloadManager.localRecords.isEmpty {
                 await recordDownloadManager.reloadLocalRecords()
             }
