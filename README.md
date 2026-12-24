@@ -36,9 +36,10 @@ kiririn は macOS/iOS 上において、デジタル放送の視聴を行うプ�
 - HDR 表示および SDR ディスプレイ向けトーンマッピング
 - PiP (iOS のみ)
 - データ放送の表示 (web-bml, libaribhtml5.js)
-- 再生中の動画の録画 (MPEG-TS のみ)
+- 再生中の動画の録画 (MPEG2-TS のみ)
 - 再生中の動画の巻き戻し (DVR) と追っかけ再生
 - 録画再生中の動的 CM 検知とスキップ (MPEG2-TS のみ)
+- デインタレース方式の選択 (YADIF, BWDIF)
 
 ## 実行方法
 
