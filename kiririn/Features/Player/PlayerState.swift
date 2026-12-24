@@ -269,9 +269,14 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         }
     }
     var player: VLCMediaPlayer?
+    @ObservationIgnored private let crashReporter = PlaybackCrashReporter()
+    @ObservationIgnored private var crashContextTask: Task<Void, Never>?
     private(set) var kirinoEngine: PlaybackSession? {
         didSet {
             guard oldValue !== kirinoEngine else { return }
+            crashContextTask?.cancel()
+            crashContextTask = nil
+            if kirinoEngine == nil { crashReporter.end() }
             kirinoInputIsFinite = false
             resetCommercialBreakNotice()
             kirinoCommercialSkipAvailable = false
@@ -574,9 +579,10 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
 
     @discardableResult
     private func enqueueKirinoCommand(
-        operation: String,
+        operation: StaticString,
         resetsInformation: Bool = false,
         allowsDuringDVRTransition: Bool = false,
+        recordsOperation: Bool = true,
         _ command: @escaping @Sendable (PlaybackSession) async throws -> Void,
         onSuccess: (@MainActor @Sendable () -> Void)? = nil
     ) -> Task<Void, Never>? {
@@ -605,6 +611,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                         engine: engine, expectedPlayableID: expectedPlayableID)
                 }
             }
+            if recordsOperation { self.crashReporter.recordOperation(operation) }
             do {
                 try await command(engine)
                 guard !Task.isCancelled, self.kirinoEngine === engine else { return }
@@ -615,8 +622,10 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                 if state == .failed {
                     self.applyKirinoState(state)
                 }
+                self.crashReporter.recordError(error, operation: operation)
                 self.recordKirinoError(
-                    String(describing: error), operation: operation, engine: engine)
+                    String(describing: error), operation: String(describing: operation),
+                    engine: engine)
             }
         }
         kirinoCommandTask = task
@@ -641,7 +650,9 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     var volume: Float = 100
     var isMuted = false
     var isSubtitleEnabled = true
-    var isPipEnabled = false
+    var isPipEnabled = false {
+        didSet { crashReporter.update { $0.isPictureInPicture = isPipEnabled } }
+    }
     var isPipAvailable = false
     struct PipRequest {
         let id = UUID()
@@ -990,6 +1001,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                 ":http-user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) VLC/4.0.0-dev LibVLC/4.0.0-dev kiririn/0.1.0"
             )
 
+            crashReporter.begin(engine: .vlc, source: activePlayable.source)
             player.media = media
             player.media?.delegate = self
             player.rate = self.playbackRate
@@ -1065,12 +1077,15 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         player?.delegate = nil
         player?.media?.delegate = nil
         player = nil
+        let deinterlace = PlayerDeinterlaceSettings.mode()
         let engine = await PlaybackSession(
-            connectionTimeout: .seconds(30), deinterlace: PlayerDeinterlaceSettings.mode())
+            connectionTimeout: .seconds(30), deinterlace: deinterlace)
         guard !Task.isCancelled, currentPlayable?.id == expectedPlayableID,
             playbackStartID == startID
         else { return }
         kirinoEngine = engine
+        crashReporter.begin(engine: .kirino, source: playable.source, deinterlace: deinterlace)
+        startCrashContextMonitoring(engine: engine)
         do {
             await engine.setBroadcastRequest(.playbackDefault)
             await engine.setSDRDisplayMapping(.fixedCurve)
@@ -1125,6 +1140,9 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             else {
                 await Self.stopKirinoPlaybackEngine(engine)
                 return
+            }
+            if let track = catalog.tracks.first(where: { $0.kind == .video }) {
+                crashReporter.update { $0.video = .init(codec: track.codec, metadata: track.video) }
             }
             kirinoRecordingAvailable = recordingAvailable
             kirinoInputIsFinite = catalog.finite
@@ -1187,10 +1205,12 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                     case .videoSelection:
                         break
                     case .diagnostic(let diagnostic):
+                        self.crashReporter.recordDiagnostic(diagnostic)
                         self.logger.warning(
                             "Kirino diagnostic: \(diagnostic.code) \(PlayerPlaybackErrorDetails.describe(diagnostic.cause))"
                         )
                     case .failure(let report):
+                        self.crashReporter.recordDiagnostic(report.diagnostic, failed: true)
                         if self.kirinoPlaybackState == .failed,
                             self.playbackErrorContext?.failure == nil
                         {
@@ -1204,6 +1224,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
 
         } catch {
             guard kirinoEngine === engine else { return }
+            crashReporter.recordError(error, operation: "再生開始")
             recordKirinoError(
                 String(describing: error), operation: "再生開始", engine: engine,
                 captureObservation: false)
@@ -1251,6 +1272,26 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             if kirinoLiveSession === live { kirinoLiveSession = nil }
             await live.close()
             throw error
+        }
+    }
+
+    /// クラッシュ直前の値に近づけるため、再生中は映像形式と資源使用量を定期的に写し取る。
+    private func startCrashContextMonitoring(engine: PlaybackSession) {
+        crashContextTask = Task { @MainActor [weak self, weak engine] in
+            var interval = Duration.seconds(1)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard let engine else { return }
+                let observation = await engine.observation()
+                let statistics = await engine.playbackStatistics()
+                guard !Task.isCancelled, let self, self.kirinoEngine === engine else { return }
+                self.crashReporter.update {
+                    $0.isDVRPlayback = self.isDVRMode
+                    $0.resources = .init(observation)
+                    if let video = statistics.decodedVideo { $0.video?.apply(video) }
+                }
+                interval = .seconds(10)
+            }
         }
     }
 
@@ -1480,6 +1521,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private func applyKirinoState(_ state: PlaybackState) {
         guard kirinoPlaybackState != .failed else { return }
         kirinoPlaybackState = state
+        crashReporter.update { $0.state = state }
         if state != .playing && state != .buffering { dismissCommercialBreakRecommendation() }
         isKirinoBuffering = state == .buffering
         let playing =
@@ -1843,6 +1885,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     func seek(to position: Float) {
         if isDVRMode {
             dataBroadcastSession?.invalidateHybridcastPlayback()
+            crashReporter.recordOperation("DVRシーク")
             kirinoDVR?.seek(to: Double(position))
             return
         }
@@ -1865,6 +1908,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         guard canSeekByTime, time.isFinite else { return }
         if isDVRMode {
             dataBroadcastSession?.invalidateHybridcastPlayback()
+            crashReporter.recordOperation("DVRシーク")
             kirinoDVR?.seek(to: time / playbackTimelineDuration)
             return
         }
@@ -2904,6 +2948,19 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private func updateKirinoTracks(_ information: TrackInformationValue) {
         if kirinoTrackInformation != information { kirinoTrackInformation = information }
         let tracks = information.tracks
+        if let track = tracks.first(where: {
+            $0.kind == .video && $0.id == information.videoSelection.appliedTrack
+        }) {
+            crashReporter.update { context in
+                let previous = context.video
+                var video = PlaybackCrashContext.Video(codec: track.codec, metadata: track.video)
+                video.bitDepth = previous?.bitDepth
+                video.fieldOrder = previous?.fieldOrder
+                video.decodeMode = previous?.decodeMode
+                video.framesPerSecond = video.framesPerSecond ?? previous?.framesPerSecond
+                context.video = video
+            }
+        }
         let audioTracks = tracks.compactMap { track -> PlayerAudioTrack? in
             guard track.kind == .audio else { return nil }
             return PlayerAudioTrack(
@@ -3066,6 +3123,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     private func cancelPlaybackOperationTasks() {
+        crashReporter.end()
         resetCommercialBreakNotice()
         kirinoCaptureTask?.cancel()
         cancelPlaybackStartTask()
@@ -4027,7 +4085,9 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
 
     private func applyKirinoAudioOutput() {
         let outputVolume = volume / 100
-        enqueueKirinoCommand(operation: "音量・ミュート変更", allowsDuringDVRTransition: true) {
+        enqueueKirinoCommand(
+            operation: "音量・ミュート変更", allowsDuringDVRTransition: true, recordsOperation: false
+        ) {
             [isMuted] engine in
             try await engine.setVolume(outputVolume)
             await engine.setMuted(isMuted)
@@ -4165,6 +4225,7 @@ extension PlayerState {
                 logger.info("playback opening")
                 setPlaybackLoadingIfChanged(!didStartPlayback)
             case .playing:
+                crashReporter.update { $0.state = .playing }
                 if !didObservePlayingForRestore { logger.info("playback started") }
                 didStartPlayback = true
                 setPlaybackLoadingIfChanged(false)
@@ -4180,6 +4241,7 @@ extension PlayerState {
                 dataBroadcastSession?.startIfIdle()
             case .error:
                 logger.error("playback failed")
+                crashReporter.update { $0.state = .failed }
                 setPlaybackLoadingIfChanged(false)
                 setPlayingIfChanged(false)
                 playbackErrorMessage = resolvePlaybackErrorMessage(
@@ -4187,6 +4249,7 @@ extension PlayerState {
             case .paused, .stopped, .stopping:
                 setPlaybackLoadingIfChanged(false)
                 setPlayingIfChanged(false)
+                crashReporter.update { $0.state = state == .paused ? .paused : .idle }
                 if state == .paused {
                     savePlaybackPositionIfNeeded()
                 }
