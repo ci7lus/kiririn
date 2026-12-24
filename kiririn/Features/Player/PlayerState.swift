@@ -1073,7 +1073,6 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         kirinoEngine = engine
         do {
             await engine.setBroadcastRequest(.playbackDefault)
-            try await engine.setMinimumVideoHeight(720)
             await engine.setSDRDisplayMapping(.fixedCurve)
             try await engine.setCaptionResolution(.display)
             try await enqueueCommercialSkipConfiguration(for: engine).value
@@ -3800,6 +3799,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                 let snapshot = try await engine.captureImage(
                     .init(
                         includeCaptions: includeCaptions,
+                        minimumOutputHeight: 720,
                         sdrVideo: sdrVideo,
                         hdrVideo: hdrVideo))
                 try Task.checkCancellation()
