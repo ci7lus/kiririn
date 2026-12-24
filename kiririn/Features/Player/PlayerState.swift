@@ -1066,7 +1066,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         player?.media?.delegate = nil
         player = nil
         let engine = await PlaybackSession(
-            connectionTimeout: .seconds(30), deinterlace: PlayerDeinterlaceSettings.output().mode)
+            connectionTimeout: .seconds(30), deinterlace: PlayerDeinterlaceSettings.mode())
         guard !Task.isCancelled, currentPlayable?.id == expectedPlayableID,
             playbackStartID == startID
         else { return }
