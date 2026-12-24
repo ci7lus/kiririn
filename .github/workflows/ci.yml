@@ -129,6 +129,7 @@ jobs:
 
                   echo "Verified KiririnGitCommitHash=$actual_git_hash"
                   python3 misc/verify-format-reader.py "${{ matrix.platform.id }}" "$app_path"
+                  python3 misc/verify-dsyms.py "$archive_path"
 
             - name: Create XCArchive ZIP
               run: |
