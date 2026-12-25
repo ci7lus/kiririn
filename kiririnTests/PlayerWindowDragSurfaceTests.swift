@@ -13,8 +13,7 @@
             }
         }
 
-        @Test(arguments: [false, true])
-        func followsPointerOnlyWhenAppKitDidNotMoveWindow(appKitMoved: Bool) throws {
+        @Test func leavesWindowMovementToAppKitAfterDragStarts() throws {
             _ = NSApplication.shared
             let window = RecordingWindow(
                 contentRect: NSRect(x: 150, y: 150, width: 320, height: 180),
@@ -46,14 +45,15 @@
             #expect(window.dragStarts.first === press)
             #expect(window.frame.origin == origin)
 
-            let nativeOrigin = CGPoint(x: origin.x + 4, y: origin.y)
-            if appKitMoved { window.setFrameOrigin(nativeOrigin) }
+            // AppKit の移動中もドラッグは届き、frame は遅れて更新される。
             view.mouseDragged(with: try mouse(.leftMouseDragged, x: 40, y: 42))
-            let first = CGPoint(x: origin.x + 20, y: origin.y + 12)
-            #expect(window.frame.origin == (appKitMoved ? nativeOrigin : first))
+            #expect(window.frame.origin == origin)
+            let nativeOrigin = CGPoint(x: origin.x + 20, y: origin.y + 12)
+            window.setFrameOrigin(nativeOrigin)
             view.mouseDragged(with: try mouse(.leftMouseDragged, x: 25, y: 26))
-            let second = CGPoint(x: first.x + 5, y: first.y - 4)
-            #expect(window.frame.origin == (appKitMoved ? nativeOrigin : second))
+            #expect(window.frame.origin == nativeOrigin)
+            #expect(dragStarts == 1)
+            #expect(window.dragStarts.count == 1)
             view.mouseUp(with: try mouse(.leftMouseUp, x: 20))
             #expect(clicks == 0)
 
@@ -63,12 +63,20 @@
             #expect(clicks == 1)
             #expect(dragStarts == 1)
             #expect(window.dragStarts.count == 1)
-            #expect(window.frame.origin == (appKitMoved ? nativeOrigin : second))
+            #expect(window.frame.origin == nativeOrigin)
 
             view.mouseDown(with: try mouse(.leftMouseDown, x: 20))
             view.mouseUp(with: try mouse(.leftMouseUp, x: 24))
             #expect(dragStarts == 2)
             #expect(clicks == 1)
+
+            // AppKit が mouseUp を渡さずにドラッグを終えても、次の操作を受け付ける。
+            view.mouseDown(with: try mouse(.leftMouseDown, x: 20))
+            view.mouseDragged(with: try mouse(.leftMouseDragged, x: 24))
+            #expect(window.dragStarts.count == 2)
+            view.mouseDown(with: try mouse(.leftMouseDown, x: 20))
+            view.mouseUp(with: try mouse(.leftMouseUp, x: 20))
+            #expect(clicks == 2)
         }
     }
 #endif

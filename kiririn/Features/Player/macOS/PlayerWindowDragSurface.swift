@@ -18,58 +18,30 @@
         }
 
         final class DragView: NSView {
-            private enum Interaction {
-                case pressed(NSEvent)
-                case dragging(anchor: CGPoint, expectedOrigin: CGPoint)
-            }
-
             var onClick: ((CGPoint) -> Void)?
             var onDragStart: (() -> Void)?
-            private var interaction: Interaction?
+            private var pressEvent: NSEvent?
 
             override var isFlipped: Bool { true }
 
             override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
             override func mouseDown(with event: NSEvent) {
-                interaction = .pressed(event)
+                pressEvent = event
             }
 
             override func mouseDragged(with event: NSEvent) {
-                switch interaction {
-                case .pressed(let start):
-                    guard isDrag(from: start, to: event) else { return }
-                    // performDrag が mouseUp まで処理する場合も、先にクリックの連続を切る。
-                    onDragStart?()
-                    guard let window = movableWindow else {
-                        interaction = nil
-                        return
-                    }
-                    interaction = .dragging(
-                        anchor: start.locationInWindow, expectedOrigin: window.frame.origin)
-                    window.performDrag(with: start)
-                case .dragging(let anchor, let expectedOrigin):
-                    // 移動を依頼しても位置が変わらず、ドラッグが引き続きビューに届く場合だけ追従する。
-                    guard let window = movableWindow, window.frame.origin == expectedOrigin else {
-                        interaction = nil
-                        return
-                    }
-                    let pointer = window.convertPoint(toScreen: event.locationInWindow)
-                    var frame = window.frame
-                    frame.origin = CGPoint(x: pointer.x - anchor.x, y: pointer.y - anchor.y)
-                    let screen = NSScreen.screens.first { $0.frame.contains(pointer) }
-                    let target = window.constrainFrameRect(frame, to: screen ?? window.screen)
-                    window.setFrameOrigin(target.origin)
-                    interaction = .dragging(anchor: anchor, expectedOrigin: window.frame.origin)
-                case nil:
-                    break
-                }
+                guard let start = pressEvent, isDrag(from: start, to: event) else { return }
+                pressEvent = nil
+                onDragStart?()
+                // 移動は WindowServer が非同期に行う。その間もドラッグは届き、window.frame は遅れて
+                // 更新されるため、ここで位置を変更すると移動が競合する。
+                movableWindow?.performDrag(with: start)
             }
 
             override func mouseUp(with event: NSEvent) {
-                let previous = interaction
-                interaction = nil
-                guard case .pressed(let start) = previous else { return }
+                guard let start = pressEvent else { return }
+                pressEvent = nil
                 if isDrag(from: start, to: event) {
                     onDragStart?()
                     return
