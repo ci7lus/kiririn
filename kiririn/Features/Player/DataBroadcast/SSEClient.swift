@@ -41,7 +41,9 @@ nonisolated final class SSEClient: Sendable {
 
     func events(url: URL, headers: [String: String]) -> AsyncThrowingStream<SSEEvent, Error> {
         AsyncThrowingStream { continuation in
-            let task = Task { [logger, session] in
+            // 無効化済みのセッションで通信を始めるとNSExceptionで落ちるため、
+            // Taskが終わるまでselfを保持し、deinitでの無効化を待たせる。
+            let task = Task { [self] in
                 do {
                     var request = URLRequest(url: url)
                     for (key, value) in headers {
@@ -119,10 +121,6 @@ nonisolated final class SSEClient: Sendable {
                 task.cancel()
             }
         }
-    }
-
-    func cancelAll() {
-        session.invalidateAndCancel()
     }
 
     deinit {
