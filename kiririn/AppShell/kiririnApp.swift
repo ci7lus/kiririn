@@ -1,9 +1,6 @@
 import CoreText
+import Sentry
 import SwiftUI
-
-#if !DEBUG
-    import Sentry
-#endif
 
 extension Notification.Name {
     static let requestOpenFile = Notification.Name("requestOpenFile")
@@ -253,34 +250,45 @@ struct KiririnApp: App {
     }
 }
 
-#if !DEBUG
-    private enum SentryBootstrap {
-        static let dsn =
-            "https://7363f1aa15e3dd5705c7161e60d1a897@o481625.ingest.us.sentry.io/4511399987183616"
+private enum SentryBootstrap {
+    static let dsn =
+        "https://7363f1aa15e3dd5705c7161e60d1a897@o481625.ingest.us.sentry.io/4511399987183616"
 
-        static func initializeIfAvailable() {
-            let buildInfo = AppBuildInfo.current
-            guard let bundleIdentifier = Bundle.main.bundleIdentifier else {
-                return
-            }
+    static func initializeIfAvailable() {
+        let buildInfo = AppBuildInfo.current
+        guard let bundleIdentifier = Bundle.main.bundleIdentifier else {
+            return
+        }
 
-            SentrySDK.start { options in
-                options.dsn = dsn
-                options.releaseName = "\(bundleIdentifier)@\(buildInfo.version)"
-                options.enableNetworkBreadcrumbs = false
-                options.enableCaptureFailedRequests = false
-                options.enableNetworkTracking = false
-                options.experimental.metrickit.enabledDiagnosticReports = [.hang]
-                #if os(macOS)
-                    options.enableAppHangTracking = false
-                #endif
-            }
-            SentrySDK.configureScope { scope in
-                scope.setTag(value: buildInfo.gitCommitHash, key: "revision")
+        SentrySDK.start { options in
+            options.dsn = dsn
+            options.releaseName = "\(bundleIdentifier)@\(buildInfo.version)"
+            options.sendDefaultPii = false
+            options.enableNetworkBreadcrumbs = false
+            options.enableCaptureFailedRequests = false
+            options.enableNetworkTracking = false
+            options.enableMemoryIntrospection = false
+            options.beforeBreadcrumb = { @Sendable in CrashPrivacyFilter.filter($0) }
+            options.beforeSend = { @Sendable in CrashPrivacyFilter.filter($0) }
+            options.experimental.metrickit.enabledDiagnosticReports = [.hang]
+            #if os(macOS)
+                options.enableAppHangTracking = false
+                options.enableUncaughtNSExceptionReporting = true
+            #endif
+        }
+        SentrySDK.configureScope { scope in
+            scope.setTag(value: buildInfo.gitCommitHash, key: "revision")
+            if let version = Self.libkirinoVersion {
+                scope.setTag(value: version, key: "libkirino")
             }
         }
     }
-#endif
+
+    private static var libkirinoVersion: String? {
+        Bundle(identifier: "io.github.ci7lus.libkirino.framework.kirinoapplebridge")?
+            .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    }
+}
 
 private struct AppCommands: Commands {
     let appModel: AppModel

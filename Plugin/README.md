@@ -1,4 +1,4 @@
-# kiririn v0.5.0 プラグイン仕様
+# kiririn v0.5.1 プラグイン仕様
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 

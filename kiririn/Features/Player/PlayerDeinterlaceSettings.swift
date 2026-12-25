@@ -2,19 +2,35 @@ import Foundation
 import KirinoPlayer
 
 enum PlayerDeinterlaceSettings {
+    static let algorithmKey = "kirinoDeinterlaceAlgorithm"
     static let outputKey = "kirinoDeinterlaceOutput"
+    static let inverseTelecineKey = "kirinoInverseTelecineEnabled"
+
+    enum Algorithm: String, CaseIterable, Sendable {
+        case yadif
+        case bwdif
+
+        fileprivate var value: DeinterlaceMode.Algorithm {
+            switch self {
+            case .yadif: .yadif
+            case .bwdif: .bwdif
+            }
+        }
+    }
 
     enum Output: String, CaseIterable, Sendable {
         case perField
         case perFrame
 
-        var mode: DeinterlaceMode {
+        fileprivate var value: DeinterlaceMode.Output {
             switch self {
-            case .perField: DeinterlaceMode(.yadif, output: .perField)
-            case .perFrame: DeinterlaceMode(.yadif, output: .perFrame)
+            case .perField: .perField
+            case .perFrame: .perFrame
             }
         }
     }
+
+    static let defaultAlgorithm: Algorithm = .yadif
 
     /// iOSは電池消費と発熱を抑えるため、1フレームごと(30fps)を既定にする。
     static let platformDefault: Output = {
@@ -25,7 +41,18 @@ enum PlayerDeinterlaceSettings {
         #endif
     }()
 
+    static func algorithm(in defaults: UserDefaults = AppEnvironment.defaults) -> Algorithm {
+        defaults.string(forKey: algorithmKey).flatMap(Algorithm.init(rawValue:))
+            ?? defaultAlgorithm
+    }
+
     static func output(in defaults: UserDefaults = AppEnvironment.defaults) -> Output {
         defaults.string(forKey: outputKey).flatMap(Output.init(rawValue:)) ?? platformDefault
+    }
+
+    static func mode(in defaults: UserDefaults = AppEnvironment.defaults) -> DeinterlaceMode {
+        DeinterlaceMode(
+            algorithm(in: defaults).value, output: output(in: defaults).value,
+            inverseTelecine: defaults.bool(forKey: inverseTelecineKey))
     }
 }
