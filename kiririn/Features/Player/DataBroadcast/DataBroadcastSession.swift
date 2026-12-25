@@ -635,7 +635,6 @@ final class DataBroadcastSession {
         bmlKeyGroups.removeAll()
         inputRequest = nil
         consecutiveFailures = 0
-        sseClient.cancelAll()
         fetchQueue.removeAll()
         inflight.removeAll()
         delivered.removeAll()
