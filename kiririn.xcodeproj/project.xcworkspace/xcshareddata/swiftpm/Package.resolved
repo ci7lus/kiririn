@@ -32,8 +32,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ci7lus/libkirino.git",
       "state" : {
-        "revision" : "180e718a70b4a95022777e980f573d3b7908f668",
-        "version" : "0.2.0"
+        "revision" : "5ab86d70e72fef7c946304def4c1562081175047",
+        "version" : "0.2.1"
       }
     },
     {
