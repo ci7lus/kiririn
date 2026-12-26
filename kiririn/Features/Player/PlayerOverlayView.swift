@@ -2886,10 +2886,11 @@ struct PlayerInfoSheet: View {
     @ViewBuilder
     private var sheet: some View {
         if #available(iOS 26, *) {
-            let shape = UnevenRoundedRectangle(topLeadingRadius: 48, topTrailingRadius: 48)
+            // ガラス効果は隣の映像も取り込むため、映像が更新されるたびに画面全体が合成し直され、
+            // 電池を消費する。標準のぼかしは映像を取り込まない。
             infoSheetContent
-                .clipShape(shape)
-                .glassEffect(.regular, in: shape)
+                .background(.regularMaterial)
+                .clipShape(.rect(topLeadingRadius: 48, topTrailingRadius: 48))
         } else {
             infoSheetContent
                 .background(Color.kiririnSystemBackground)
