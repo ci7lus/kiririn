@@ -1,5 +1,8 @@
+import CoreMedia
 import Foundation
+import KirinoAppleBridge
 import Observation
+import SwiftUI
 import Testing
 import os
 
@@ -136,6 +139,24 @@ struct PlayerObservationTests {
         #expect(!notified)
     }
 
+    @Test func advancingInsideTheHistoryDoesNotNotifyTheDVRControls() async throws {
+        let dvr = try await dvrController()
+        dvr.receive(status(captureActive: true))
+        dvr.receive(
+            try snapshot(endingAt: 60), position: try dvrPosition(seconds: 15), state: .playing)
+        #expect(dvr.canEnter)
+        #expect(dvr.hasDuration)
+        #expect(dvr.time == 15)
+
+        let next = (try snapshot(endingAt: 64), try dvrPosition(seconds: 16))
+        let notified = notifies(
+            reading: { controls(of: dvr) },
+            when: { dvr.receive(next.0, position: next.1, state: .playing) })
+        #expect(!notified)
+        #expect(dvr.time == 16)
+        #expect(dvr.duration == 64)
+    }
+
     @Test func losingReceptionNotifiesTheDVRControls() async throws {
         let dvr = try await dvrController()
         dvr.receive(status(captureActive: true))
@@ -155,6 +176,27 @@ struct PlayerObservationTests {
         }
     #endif
 
+    #if os(macOS)
+        @Test func advancingPlaybackDoesNotNotifyTheDetachedControls() throws {
+            let player = try playerWithPlayable()
+            player.applyKirinoPosition(position(seconds: 1, state: .preparing))
+            try #require(player.showsPlaybackTimeline)
+            let appModel = AppModel.shared
+            let overlay = DetachedPlayerOverlayView_macOS(
+                playerState: player, appModel: appModel, pluginStore: appModel.pluginStore,
+                isAlwaysOnTop: .constant(false),
+                controlsVisibility: PlayerControlsVisibility_macOS(),
+                isPointerOverTitlebar: false, playerWindowReference: WindowReference_macOS(),
+                onToggleFullscreen: {})
+
+            let notified = notifies(
+                reading: { overlay.controllerOverlay(scale: 1) },
+                when: { player.applyKirinoPosition(position(seconds: 2, state: .preparing)) })
+            #expect(!notified)
+            #expect(player.playbackTimelineTime == 2)
+        }
+    #endif
+
     private func controls(of player: PlayerState) -> [Bool] {
         [
             player.isPlaying, player.canTogglePlayPause, player.isPlaybackSeekable,
@@ -165,7 +207,10 @@ struct PlayerObservationTests {
     }
 
     private func controls(of dvr: PlayerDVRController) -> [Bool] {
-        [dvr.canRecord, dvr.canRestartReception, dvr.canEnter, dvr.canSeek, dvr.canCatchUp]
+        [
+            dvr.canRecord, dvr.canRestartReception, dvr.canEnter, dvr.canSeek, dvr.canCatchUp,
+            dvr.hasDuration,
+        ]
     }
 
     private func position(seconds: Int64, state: PlaybackState = .playing)
@@ -193,10 +238,21 @@ struct PlayerObservationTests {
             requiresRecovery: requiresRecovery)
     }
 
-    private func snapshot(usedBytes: UInt64) -> DVRSnapshot {
+    private func dvrPosition(seconds: Int64) throws -> DVRPosition {
+        try #require(
+            DVRPosition(KirinoDVRPosition()).at(CMTime(value: seconds, timescale: 1)))
+    }
+
+    private func snapshot(endingAt seconds: Int64) throws -> DVRSnapshot {
+        let range = DVRRange(
+            begin: try dvrPosition(seconds: 0), end: try dvrPosition(seconds: seconds))
+        return snapshot(usedBytes: UInt64(seconds), ranges: [range])
+    }
+
+    private func snapshot(usedBytes: UInt64, ranges: [DVRRange] = []) -> DVRSnapshot {
         DVRSnapshot(
             owner: nil, availability: .enabled, lifecycle: .receiving, window: .rolling,
-            reason: .disabled, ranges: [], rangesComplete: true, retainedBegin: 0,
+            reason: .disabled, ranges: ranges, rangesComplete: true, retainedBegin: 0,
             retainedEnd: usedBytes, usedBytes: usedBytes, reservedBytes: 0, peakBytes: usedBytes)
     }
 

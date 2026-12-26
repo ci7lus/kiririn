@@ -54,18 +54,6 @@
                     && playerState.commercialSkipControl == .skipping)
         }
 
-        private var displayDuration: Double { playerState.playbackTimelineDuration }
-        private var displayProgress: Double {
-            if let scrubPosition = playerState.scrubPosition { return Double(scrubPosition) }
-            return playerState.playbackTimelineProgress
-        }
-        private var displayTime: Double {
-            if let scrubPosition = playerState.scrubPosition, displayDuration > 0 {
-                return displayDuration * Double(scrubPosition)
-            }
-            return playerState.playbackTimelineTime
-        }
-
         var body: some View {
             GeometryReader { geometry in
                 let overlayScale = controlScale(for: geometry.size)
@@ -339,7 +327,7 @@
             .background { BMLTextInputView(session: playerState.dataBroadcastSession) }
         }
 
-        private func controllerOverlay(scale: CGFloat) -> some View {
+        func controllerOverlay(scale: CGFloat) -> some View {
             VStack(spacing: 0) {
                 Spacer()
 
@@ -383,43 +371,7 @@
                     }
 
                     if playerState.showsPlaybackTimeline {
-                        Text(displayTime.playerTimeString)
-                            .font(.system(size: 12 * scale, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 56 * scale, alignment: .leading)
-                            .lineLimit(1)
-
-                        PlayerSlider(
-                            value: Binding(
-                                get: { displayProgress },
-                                set: { newValue in
-                                    playerState.updateScrubbing(to: Float(newValue))
-                                }
-                            ),
-                            range: 0...1,
-                            scale: scale,
-                            onEditingChanged: { editing in
-                                if editing {
-                                    playerState.beginScrubbing(at: Float(displayProgress))
-                                } else {
-                                    finishSeek()
-                                }
-                            }
-                        )
-                        .frame(height: 24 * scale)
-                        .playbackPositionAccessibility(playerState)
-
-                        if displayDuration > 0 {
-                            Text(displayDuration.playerTimeString)
-                                .font(
-                                    .system(size: 12 * scale, weight: .medium, design: .monospaced)
-                                )
-                                .foregroundStyle(.secondary)
-                                .frame(width: 56 * scale, alignment: .trailing)
-                                .lineLimit(1)
-                        } else {
-                            Spacer(minLength: 0)
-                        }
+                        DetachedPlayerTimeline(playerState: playerState, scale: scale)
                     } else {
                         Spacer(minLength: 0)
                     }
@@ -901,13 +853,6 @@
             DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: task)
         }
 
-        private func finishSeek() {
-            if playerState.isScrubbing, let seekValue = playerState.scrubPosition {
-                playerState.seek(to: seekValue)
-            }
-            _ = playerState.endScrubbing()
-        }
-
         private func showVolumeFeedback() {
             if playerState.isMuted {
                 volumeFeedbackText = "ミュート"
@@ -946,6 +891,72 @@
 
     }
 
+    /// 再生時刻とシークバー。
+    /// 毎秒進む時刻を読むのがこのビューになるため、更新のたびに操作部分全体が作り直されない。
+    private struct DetachedPlayerTimeline: View {
+        let playerState: PlayerState
+        let scale: CGFloat
+
+        private var displayDuration: Double { playerState.playbackTimelineDuration }
+        private var displayProgress: Double {
+            if let scrubPosition = playerState.scrubPosition { return Double(scrubPosition) }
+            return playerState.playbackTimelineProgress
+        }
+        private var displayTime: Double {
+            if let scrubPosition = playerState.scrubPosition, displayDuration > 0 {
+                return displayDuration * Double(scrubPosition)
+            }
+            return playerState.playbackTimelineTime
+        }
+
+        var body: some View {
+            Text(displayTime.playerTimeString)
+                .font(.system(size: 12 * scale, weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(width: 56 * scale, alignment: .leading)
+                .lineLimit(1)
+
+            PlayerSlider(
+                value: Binding(
+                    get: { displayProgress },
+                    set: { newValue in
+                        playerState.updateScrubbing(to: Float(newValue))
+                    }
+                ),
+                range: 0...1,
+                scale: scale,
+                onEditingChanged: { editing in
+                    if editing {
+                        playerState.beginScrubbing(at: Float(displayProgress))
+                    } else {
+                        finishSeek()
+                    }
+                }
+            )
+            .frame(height: 24 * scale)
+            .playbackPositionAccessibility(playerState)
+
+            if displayDuration > 0 {
+                Text(displayDuration.playerTimeString)
+                    .font(
+                        .system(size: 12 * scale, weight: .medium, design: .monospaced)
+                    )
+                    .foregroundStyle(.secondary)
+                    .frame(width: 56 * scale, alignment: .trailing)
+                    .lineLimit(1)
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+
+        private func finishSeek() {
+            if playerState.isScrubbing, let seekValue = playerState.scrubPosition {
+                playerState.seek(to: seekValue)
+            }
+            _ = playerState.endScrubbing()
+        }
+    }
+
     private struct BackgroundTap {
         let timestamp: TimeInterval
         let location: CGPoint
@@ -953,7 +964,7 @@
 
     /// 再生オプションメニュー（macOS 分離プレイヤー用）。
     ///
-    /// SwiftUI の `Menu` を使うと、再生中の状態更新（VLC から毎秒数回）でホスト側の再評価が走った
+    /// SwiftUI の `Menu` を使うと、再生中の状態更新でホスト側の再評価が走った
     /// 際に、macOS 26 では開いているメニューごと再構築されてサブメニューのマークが点滅し、
     /// クリックも受け付けなくなる。素の `NSMenu` をクリック時に一度だけ構築してポップアップする
     /// ことで、SwiftUI の更新サイクルから完全に切り離す（表示中の内容は開いた時点のスナップショット）。

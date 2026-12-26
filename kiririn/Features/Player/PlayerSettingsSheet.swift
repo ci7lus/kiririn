@@ -26,11 +26,10 @@ enum PlayerPlaybackOptionCatalog {
 
 /// 再生オプションメニューの中身。
 ///
-/// `PlayerOverlayView` の body は `playbackStatus` の時刻更新（VLC から毎秒数回）で頻繁に
-/// 再評価される。メニュー内容を独立した `View` として切り出すことで、`@Observable` の
-/// 追跡対象を再生速度・トラック・モード・プラグインに限定し、時刻更新による再生成を避ける。
-/// これをインラインの `@ViewBuilder func` にすると、開いているメニューが毎秒作り直されて
-/// チェックマークが点滅し、クリックも受け付けなくなる。
+/// メニュー内容を独立した `View` として切り出すことで、`@Observable` の追跡対象を
+/// 再生速度・トラック・モード・プラグインに限定する。
+/// これをインラインの `@ViewBuilder func` にすると、`PlayerOverlayView` が再評価されるたびに
+/// 開いているメニューが作り直されてチェックマークが点滅し、クリックも受け付けなくなる。
 struct PlayerPlaybackOptionMenuEntries: View {
     let playerState: PlayerState
 
