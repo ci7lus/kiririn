@@ -269,6 +269,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         }
     }
     var player: VLCMediaPlayer?
+    @ObservationIgnored private var vlcAudioOutputUpdater: VLCAudioOutputUpdater?
     @ObservationIgnored private let crashReporter = PlaybackCrashReporter()
     @ObservationIgnored private var crashContextTask: Task<Void, Never>?
     private(set) var kirinoEngine: PlaybackSession? {
@@ -4131,13 +4132,16 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         player.delegate = self
         player.audio?.volume = Int32(volume.rounded())
         player.audio?.isMuted = isMuted
+        vlcAudioOutputUpdater = VLCAudioOutputUpdater(player: player)
         player.libraryInstance.loggers = [vlcLogForwarder]
         return player
     }
 
     private func applyAudioOutput() {
-        player?.audio?.volume = Int32(volume.rounded())
-        player?.audio?.isMuted = isMuted
+        if player != nil {
+            vlcAudioOutputUpdater?.submit(
+                .init(volume: Int32(volume.rounded()), isMuted: isMuted))
+        }
         applyKirinoAudioOutput()
         dataBroadcastSession?.setAudioOutput(volume: volume, isMuted: isMuted)
     }
