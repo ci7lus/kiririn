@@ -1132,7 +1132,7 @@ struct PlayerOverlayView_iOS: View {
     }
 
     @MainActor
-    func dIcon() -> UIImage? {
+    static let dataBroadcastIcon: UIImage? = {
         let renderer = ImageRenderer(
             content:
                 Text("d")
@@ -1143,7 +1143,7 @@ struct PlayerOverlayView_iOS: View {
         renderer.scale = UIScreen.main.scale
 
         return renderer.uiImage?.withRenderingMode(.alwaysTemplate)
-    }
+    }()
 
     @ViewBuilder
     private func lowerContextList<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -1207,7 +1207,7 @@ struct PlayerOverlayView_iOS: View {
                     Label {
                         Text("データ放送")
                     } icon: {
-                        if let uiImage = dIcon() {
+                        if let uiImage = Self.dataBroadcastIcon {
                             Image(uiImage: uiImage)
                         }
                     }

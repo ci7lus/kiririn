@@ -507,7 +507,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         commercialBreakNotice.dismissRecommendation()
     }
 
-    private func resetCommercialBreakNotice() {
+    func resetCommercialBreakNotice() {
         dismissCommercialBreakRecommendation()
         dismissCommercialSkipUndo()
     }
@@ -515,6 +515,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private func dismissCommercialSkipUndo() {
         commercialSkipUndoExpiryTask?.cancel()
         commercialSkipUndoExpiryTask = nil
+        guard commercialBreakNotice.hasUndo else { return }
         commercialBreakNotice.dismissUndo()
     }
 
@@ -1489,11 +1490,14 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         guard position.sourceID == kirinoServiceID?.sourceID else { return }
         kirinoPosition = position
         let preservesTimeline = position.state == .preparing
-        if !preservesTimeline {
-            currentPlayable?.isSeekable = kirinoCanSeek
-        }
-        if let duration = position.recordingTime?.duration, duration.valid {
-            currentPlayable?.length = Self.kirinoSeconds(duration)
+        updateCurrentPlayable { playable in
+            if !preservesTimeline { playable.isSeekable = kirinoCanSeek }
+            if let duration = position.recordingTime?.duration, duration.valid {
+                playable.length = Self.kirinoSeconds(duration)
+            }
+            if let date = position.recordingStart.estimatedDate {
+                playable.initialNetworkTime = date
+            }
         }
         if let elapsed = position.elapsed {
             playbackStatus.time = Self.kirinoSeconds(elapsed)
@@ -1506,9 +1510,6 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         } else if !preservesTimeline {
             playbackStatus.position = 0
             playbackStatus.bytePosition = 0
-        }
-        if let date = position.recordingStart.estimatedDate {
-            currentPlayable?.initialNetworkTime = date
         }
         if playbackStatus.time > 0 { didObservePlaybackProgressForRestore = true }
         applyKirinoState(position.state)
@@ -1549,8 +1550,16 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private func applyKirinoCapabilities(_ capabilities: InputCapabilitySnapshot) {
         kirinoCommercialSkipAvailable = capabilities.commercialSkip == .available
         if let duration = capabilities.recordingTime?.duration, duration.valid {
-            currentPlayable?.length = Self.kirinoSeconds(duration)
+            updateCurrentPlayable { $0.length = Self.kirinoSeconds(duration) }
         }
+    }
+
+    /// プロパティへ直接書き込むと同じ値でも変更が通知され、画面が作り直される。
+    /// 再生中は毎秒呼ばれるため、値が変わったときだけ書き込む。
+    func updateCurrentPlayable(_ update: (inout Playable) -> Void) {
+        guard var playable = currentPlayable else { return }
+        update(&playable)
+        if playable != currentPlayable { currentPlayable = playable }
     }
 
     nonisolated private static func kirinoSeconds(_ time: PlaybackTime) -> Double {

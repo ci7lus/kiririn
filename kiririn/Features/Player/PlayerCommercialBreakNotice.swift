@@ -28,6 +28,8 @@ nonisolated struct PlayerCommercialBreakNotice {
     private(set) var recommendation: Countdown?
     private var undo: Undo?
 
+    var hasUndo: Bool { undo != nil }
+
     var undoInNotice: Countdown? {
         guard let undo, undo.presentation == .transportAndNotice else { return nil }
         return undo.countdown
