@@ -2,7 +2,17 @@ import SwiftUI
 
 extension View {
     func playbackPositionAccessibility(_ player: PlayerState) -> some View {
-        accessibilityElement(children: .ignore)
+        modifier(PlaybackPositionAccessibility(player: player))
+    }
+}
+
+/// 読み上げる再生位置は毎秒変わるため、呼び出し元の画面ではなくここで読む。
+private struct PlaybackPositionAccessibility: ViewModifier {
+    let player: PlayerState
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("再生位置")
             .accessibilityValue(player.spokenPlaybackPosition)
             .accessibilityAdjustableAction { direction in

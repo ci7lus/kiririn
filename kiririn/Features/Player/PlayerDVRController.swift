@@ -19,31 +19,49 @@ final class PlayerDVRController {
     var usesBufferedPlayback: Bool { mode.usesBufferedPlayback }
     var showsReturnToLive: Bool { mode.showsReturnToLive }
     var isTransitioning: Bool { mode.isTransitioning }
+    var recordingAvailability: DVRRecordingAvailability? { conditions.recordingAvailability }
+    var hasDuration: Bool { conditions.hasDuration }
     var canRecord: Bool {
-        !closed && PlayerDVRPolicy.canRecord(availability: status?.recordingAvailability)
+        !closed && PlayerDVRPolicy.canRecord(availability: recordingAvailability)
     }
     var canRestartReception: Bool {
-        guard !closed, let status else { return false }
-        return PlayerDVRPolicy.canRestartReception(
-            availability: status.recordingAvailability, mode: mode,
-            readers: status.readerCount, jobs: status.jobCount)
+        !closed
+            && PlayerDVRPolicy.canRestartReception(
+                availability: recordingAvailability, mode: mode,
+                readers: conditions.readerCount, jobs: conditions.jobCount)
     }
     var canEnter: Bool {
         PlayerDVRPolicy.canEnter(enabled: settings.isEnabled, ready: ready, mode: mode)
-            && status?.lifecycle == .receiving && status?.window == .rolling
-            && currentRangeIndex != nil
+            && conditions.lifecycle == .receiving && conditions.window == .rolling
+            && conditions.isPositionRetained
     }
     var canSeek: Bool {
-        ready && (mode == .history || mode == .catchingUp) && duration > 0
+        ready && (mode == .history || mode == .catchingUp) && hasDuration
     }
     var canCatchUp: Bool {
-        guard ready, let snapshot, currentRangeIndex != nil else { return false }
-        return PlayerDVRPolicy.canCatchUp(
-            window: snapshot.window, lifecycle: snapshot.lifecycle, mode: mode)
+        guard ready, conditions.isPositionRetained, let window = conditions.snapshotWindow,
+            let lifecycle = conditions.snapshotLifecycle
+        else { return false }
+        return PlayerDVRPolicy.canCatchUp(window: window, lifecycle: lifecycle, mode: mode)
     }
 
     var canPreserveDelay: Bool { canCatchUp }
 
+    /// 受信中は`status`や`snapshot`の受信量と保持範囲が毎秒変わる。
+    /// 操作の可否を決める値だけを取り出し、画面にはこちらを読ませる。
+    private struct Conditions: Equatable {
+        var recordingAvailability: DVRRecordingAvailability?
+        var readerCount: UInt64 = 0
+        var jobCount: UInt64 = 0
+        var lifecycle: DVRLifecycle?
+        var window: DVRWindowState?
+        var snapshotLifecycle: DVRLifecycle?
+        var snapshotWindow: DVRWindowState?
+        var isPositionRetained = false
+        var hasDuration = false
+    }
+
+    private var conditions = Conditions()
     private var stableMode: Mode = .live
     private let engine: PlaybackSession
     private let logger = Logger(label: "PlayerDVRController")
@@ -105,6 +123,18 @@ final class PlayerDVRController {
         snapshot = nil
         status = nil
         currentPosition = nil
+        updateConditions()
+    }
+
+    private func updateConditions() {
+        let next = Conditions(
+            recordingAvailability: status?.recordingAvailability,
+            readerCount: status?.readerCount ?? 0, jobCount: status?.jobCount ?? 0,
+            lifecycle: status?.lifecycle, window: status?.window,
+            snapshotLifecycle: snapshot?.lifecycle, snapshotWindow: snapshot?.window,
+            isPositionRetained: currentPosition.flatMap { rangeIndex(for: $0) } != nil,
+            hasDuration: duration > 0)
+        if conditions != next { conditions = next }
     }
 
     func requestReceptionRestart() {
@@ -125,6 +155,7 @@ final class PlayerDVRController {
                 controller.status = status
                 controller.clearHistory()
             }
+            controller.updateConditions()
             controller.mode = .live
         }
     }
@@ -141,6 +172,7 @@ final class PlayerDVRController {
             try Task.checkCancellation()
             controller.snapshot = snapshot
             controller.timeline = PlayerDVRTimeline(snapshot: snapshot)
+            controller.updateConditions()
             do {
                 guard let index = controller.rangeIndex(for: current),
                     let target = controller.timeline.target(
@@ -281,8 +313,6 @@ final class PlayerDVRController {
         }
     }
 
-    private var currentRangeIndex: Int? { currentPosition.flatMap { rangeIndex(for: $0) } }
-
     private func rangeIndex(for position: DVRPosition) -> Int? {
         snapshot?.ranges.firstIndex {
             $0.begin.sourceID == position.sourceID && $0.begin.time.epoch == position.time.epoch
@@ -298,10 +328,16 @@ final class PlayerDVRController {
         guard !closed else { return }
         let value = await session.status()
         guard !closed, !Task.isCancelled, operationID == id else { return }
+        receive(value)
+    }
+
+    func receive(_ value: DVRStatus) {
         if let previousID = status?.dvrID, previousID != value.dvrID {
             clearHistory()
         }
-        if status != value { status = value }
+        guard status != value else { return }
+        status = value
+        updateConditions()
     }
 
     private func clearHistory() {
@@ -329,6 +365,7 @@ final class PlayerDVRController {
             guard !closed, !Task.isCancelled, operationID == id else { return }
             ready = false
             currentPosition = nil
+            updateConditions()
             return
         }
         var position: DVRPosition?
@@ -339,10 +376,17 @@ final class PlayerDVRController {
         guard !closed, !Task.isCancelled, operationID == id,
             before.generation == after.generation, before.epoch == after.epoch
         else { return }
-        ready = state == .playing || state == .paused || state == .buffering || state == .ended
+        receive(snapshot, position: position, state: state)
+    }
+
+    func receive(_ snapshot: DVRSnapshot, position: DVRPosition?, state: PlaybackState) {
+        let isReady =
+            state == .playing || state == .paused || state == .buffering || state == .ended
+        if ready != isReady { ready = isReady }
         self.snapshot = snapshot
         timeline = PlayerDVRTimeline(snapshot: snapshot)
         currentPosition = position
+        updateConditions()
         if let position, let index = rangeIndex(for: position),
             let fraction = timeline.progress(at: position.time, in: index)
         {
@@ -357,6 +401,7 @@ final class PlayerDVRController {
         guard !closed else { return }
         let (id, previous) = operations.begin()
         currentPosition = nil
+        updateConditions()
         let fallback = stableMode
         mode = next
         errorAlert = nil

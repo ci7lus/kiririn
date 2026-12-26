@@ -7,6 +7,14 @@ import SwiftUI
 import UIKit
 import VLCKit
 
+/// 毎秒進む再生時刻の表示を包む。
+/// 時刻を読むのがこのビューになるため、更新のたびにプレイヤー全体が作り直されない。
+private struct PlaybackTimeContent<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
 @MainActor
 struct PlayerOverlayView_iOS: View {
     private enum MiniPlayerCorner {
@@ -121,6 +129,11 @@ struct PlayerOverlayView_iOS: View {
     private var displayDuration: Double {
         if playerState.isScrubbing, let scrubStart { return scrubStart.duration }
         return playerState.playbackTimelineDuration
+    }
+
+    private var hasDisplayDuration: Bool {
+        if playerState.isScrubbing, let scrubStart { return scrubStart.duration > 0 }
+        return playerState.hasPlaybackTimelineDuration
     }
 
     private var isSeekActionAvailable: Bool {
@@ -993,7 +1006,7 @@ struct PlayerOverlayView_iOS: View {
     }
 
     private var showsSeekTransportControls: Bool {
-        (playerState.showsPlaybackTimeline && displayDuration > 0)
+        (playerState.showsPlaybackTimeline && hasDisplayDuration)
             || playerState.commercialSkipControl != nil
     }
 
@@ -1120,7 +1133,7 @@ struct PlayerOverlayView_iOS: View {
     }
 
     private func handleDoubleTapInVideoArea(_ action: () -> Void) {
-        guard isSeekActionAvailable && displayDuration > 0 else { return }
+        guard isSeekActionAvailable && hasDisplayDuration else { return }
         tapWindowResetTask?.cancel()
         tapWindowResetTask = nil
         if let initialState = tapWindowInitialControlsState, tapWindowCount > 0 {
@@ -2277,20 +2290,20 @@ struct PlayerOverlayView_iOS: View {
     {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                if playerState.showsPlaybackTimeline && displayDuration > 0 {
-                    Text(
-                        "\(displayTime.playerTimeString) / \(displayDuration.playerTimeString)"
-                    )
-                    .font(.system(size: 13, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                } else if playerState.showsPlaybackTimeline && displayDuration <= 0
-                    && displayTime > 0
-                {
-                    Text(displayTime.playerTimeString)
+                PlaybackTimeContent {
+                    if playerState.showsPlaybackTimeline && displayDuration > 0 {
+                        Text(
+                            "\(displayTime.playerTimeString) / \(displayDuration.playerTimeString)"
+                        )
                         .font(.system(size: 13, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(.white)
+                    } else if playerState.showsPlaybackTimeline && displayTime > 0 {
+                        Text(displayTime.playerTimeString)
+                            .font(.system(size: 13, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                    }
                 }
                 Spacer()
                 #if os(macOS)
@@ -2431,12 +2444,17 @@ struct PlayerOverlayView_iOS: View {
             }
 
             HStack {
-                if playerState.showsPlaybackTimeline && (displayDuration > 0 || displayTime > 0) {
-                    Text(displayTime.playerTimeString)
+                PlaybackTimeContent {
+                    if playerState.showsPlaybackTimeline && (displayDuration > 0 || displayTime > 0)
+                    {
+                        Text(displayTime.playerTimeString)
+                    }
                 }
                 Spacer()
-                if playerState.showsPlaybackTimeline && displayDuration > 0 {
-                    Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
+                PlaybackTimeContent {
+                    if playerState.showsPlaybackTimeline && displayDuration > 0 {
+                        Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
+                    }
                 }
             }
             .font(.caption.bold())
@@ -2456,16 +2474,20 @@ struct PlayerOverlayView_iOS: View {
     {
         if playerState.showsPlaybackTimeline {
             HStack(spacing: 14) {
-                if displayDuration > 0 || displayTime > 0 {
-                    Text(displayTime.playerTimeString)
-                        .frame(width: 52, alignment: .leading)
+                PlaybackTimeContent {
+                    if displayDuration > 0 || displayTime > 0 {
+                        Text(displayTime.playerTimeString)
+                            .frame(width: 52, alignment: .leading)
+                    }
                 }
 
                 glassSeekTrack(trackHeight: playerState.isScrubbing ? 8 : 6, showsThumb: false)
 
-                if displayDuration > 0 {
-                    Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
-                        .frame(width: 56, alignment: .trailing)
+                PlaybackTimeContent {
+                    if displayDuration > 0 {
+                        Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
+                            .frame(width: 56, alignment: .trailing)
+                    }
                 }
             }
             .font(.system(size: 15, weight: .semibold))

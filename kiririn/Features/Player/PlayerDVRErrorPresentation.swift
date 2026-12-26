@@ -81,9 +81,9 @@ nonisolated enum PlayerDVRErrorPresentation {
         return details.joined(separator: "\n")
     }
 
-    static func message(for status: DVRStatus) -> String? {
+    static func message(for availability: DVRRecordingAvailability) -> String? {
         let explanation: String
-        switch status.recordingAvailability {
+        switch availability {
         case .canAttempt: return nil
         case .requiresRecovery(let reason), .blocked(let reason):
             explanation = summary(for: reason)

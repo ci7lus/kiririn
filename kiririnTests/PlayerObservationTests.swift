@@ -3,6 +3,7 @@ import Observation
 import Testing
 import os
 
+@testable import KirinoPlayer
 @testable import kiririn
 
 @MainActor
@@ -60,12 +61,117 @@ struct PlayerObservationTests {
         #expect(player.currentPlayable == nil)
     }
 
+    @Test func advancingPlaybackDoesNotNotifyTheControls() throws {
+        let player = try playerWithPlayable()
+        player.applyKirinoPosition(position(seconds: 1))
+
+        let notified = notifies(
+            reading: { controls(of: player) },
+            when: { player.applyKirinoPosition(position(seconds: 2)) })
+        #expect(!notified)
+    }
+
+    @Test func advancingPlaybackNotifiesTheTimeline() throws {
+        let player = try playerWithPlayable()
+        player.applyKirinoPosition(position(seconds: 1))
+
+        let notified = notifies(
+            reading: { player.playbackTimelineTime },
+            when: { player.applyKirinoPosition(position(seconds: 2)) })
+        #expect(notified)
+        #expect(player.playbackTimelineTime == 2)
+    }
+
+    @Test func leavingPreparationNotifiesTheControls() throws {
+        let player = try playerWithPlayable()
+        player.applyKirinoPosition(position(seconds: 0, state: .preparing))
+        #expect(player.showsPlaybackTimeline)
+
+        let notified = notifies(
+            reading: { controls(of: player) },
+            when: { player.applyKirinoPosition(position(seconds: 1)) })
+        #expect(notified)
+        #expect(!player.showsPlaybackTimeline)
+    }
+
+    @Test func receivingMoreDoesNotNotifyTheDVRControls() async throws {
+        let dvr = try await dvrController()
+        dvr.receive(status(captureActive: false))
+        dvr.receive(snapshot(usedBytes: 1), position: nil, state: .playing)
+        #expect(dvr.canRecord)
+
+        let notified = notifies(
+            reading: { controls(of: dvr) },
+            when: {
+                dvr.receive(status(captureActive: true))
+                dvr.receive(snapshot(usedBytes: 2), position: nil, state: .playing)
+            })
+        #expect(!notified)
+    }
+
+    @Test func losingReceptionNotifiesTheDVRControls() async throws {
+        let dvr = try await dvrController()
+        dvr.receive(status(captureActive: true))
+        #expect(dvr.canRecord)
+
+        let notified = notifies(
+            reading: { controls(of: dvr) },
+            when: { dvr.receive(status(captureActive: false, requiresRecovery: true)) })
+        #expect(notified)
+        #expect(!dvr.canRecord)
+    }
+
     #if os(iOS)
         @Test func dataBroadcastIconIsRenderedOnce() throws {
             let icon = try #require(PlayerOverlayView_iOS.dataBroadcastIcon)
             #expect(PlayerOverlayView_iOS.dataBroadcastIcon === icon)
         }
     #endif
+
+    private func controls(of player: PlayerState) -> [Bool] {
+        [
+            player.isPlaying, player.canTogglePlayPause, player.isPlaybackSeekable,
+            player.canSeekByTime, player.canRewindPlayback, player.canSkipCommercial,
+            player.showsPlaybackTimeline, player.hasPlaybackTimelineDuration,
+            player.canToggleRecording, player.showsPlaybackLoadingIndicator,
+        ]
+    }
+
+    private func controls(of dvr: PlayerDVRController) -> [Bool] {
+        [dvr.canRecord, dvr.canRestartReception, dvr.canEnter, dvr.canSeek, dvr.canCatchUp]
+    }
+
+    private func position(seconds: Int64, state: PlaybackState = .playing)
+        -> PlaybackPositionSnapshot
+    {
+        let time = PlaybackTime(value: seconds, timescale: 1)
+        return PlaybackPositionSnapshot(
+            sourceID: nil, generation: 1, epoch: 0, revision: UInt64(seconds), state: state,
+            mediaTime: time, elapsed: time, recordingTime: nil, timeFraction: nil,
+            bytePosition: nil, recordingStart: .unobserved,
+            seekCapabilities: .init(
+                elapsed: .available, byteFraction: .available, exactElapsed: .available))
+    }
+
+    private func dvrController() async throws -> PlayerDVRController {
+        let settings = try PlayerDVRSettings(pastMiB: 16, futureMiB: 0)
+        return PlayerDVRController(
+            engine: await PlaybackSession(),
+            session: try DVRSession(configuration: settings.configuration), settings: settings)
+    }
+
+    private func status(captureActive: Bool, requiresRecovery: Bool = false) -> DVRStatus {
+        DVRStatus(
+            native: nil, lifecycle: .receiving, captureActive: captureActive, lastReceiveEnd: nil,
+            requiresRecovery: requiresRecovery)
+    }
+
+    private func snapshot(usedBytes: UInt64) -> DVRSnapshot {
+        DVRSnapshot(
+            owner: nil, availability: .enabled, lifecycle: .receiving, window: .rolling,
+            reason: .disabled, ranges: [], rangesComplete: true, retainedBegin: 0,
+            retainedEnd: usedBytes, usedBytes: usedBytes, reservedBytes: 0, peakBytes: usedBytes)
+    }
 
     private func playerWithPlayable() throws -> PlayerState {
         let url = try #require(URL(string: "https://example.invalid/stream"))

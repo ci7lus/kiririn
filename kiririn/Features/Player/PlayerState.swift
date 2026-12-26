@@ -300,7 +300,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         if isDVRMode { return kirinoDVR?.canSeek == true }
         if selectedKirinoForSession {
             return kirinoIsPrepared && canTogglePlayPause
-                && kirinoPosition?.seekCapabilities.elapsed == .available
+                && kirinoPositionTraits.canSeekByTime
         }
         return player?.isSeekable == true
     }
@@ -372,6 +372,9 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     var playbackTimelineDuration: Double {
         isDVRMode ? kirinoDVR?.duration ?? 0 : currentPlayable?.length ?? 0
     }
+    var hasPlaybackTimelineDuration: Bool {
+        isDVRMode ? kirinoDVR?.hasDuration == true : (currentPlayable?.length ?? 0) > 0
+    }
     var playbackTimelineProgress: Double {
         isDVRMode ? kirinoDVR?.progress ?? 0 : Double(playbackStatus.position)
     }
@@ -388,7 +391,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private var kirinoDVR: PlayerDVRController?
     var showsPlaybackTimeline: Bool {
         isDVRMode || isPlaybackSeekable
-            || (kirinoPosition?.state == .preparing && currentPlayable?.isSeekable == true)
+            || (kirinoPositionTraits.isPreparing && currentPlayable?.isSeekable == true)
     }
     var supportsPlayerVolume: Bool { true }
     var supportsVLCPlaybackOptions: Bool { !selectedKirinoForSession }
@@ -403,7 +406,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                 || (kirinoDVR?.canRecord == true && kirinoDVR?.isTransitioning == false))
     }
     var showsDVRReceptionRecovery: Bool {
-        guard let availability = kirinoDVR?.status?.recordingAvailability else { return false }
+        guard let availability = kirinoDVR?.recordingAvailability else { return false }
         if case .requiresRecovery = availability { return true }
         return false
     }
@@ -412,12 +415,12 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
             && kirinoDVR?.canRestartReception == true
     }
     var requiresDVRInputReload: Bool {
-        kirinoDVR?.status?.recordingAvailability == .blocked(.inputRecreationRequired)
+        kirinoDVR?.recordingAvailability == .blocked(.inputRecreationRequired)
     }
     var recordingActionHelp: String {
         if isRecording { return "録画を停止" }
-        if let status = kirinoDVR?.status,
-            let message = PlayerDVRErrorPresentation.message(for: status)
+        if let availability = kirinoDVR?.recordingAvailability,
+            let message = PlayerDVRErrorPresentation.message(for: availability)
         {
             return message
         }
@@ -449,12 +452,25 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private var kirinoPlaybackState: PlaybackState?
     private var kirinoIsPrepared = false
     private var kirinoInputIsFinite = false
-    private var kirinoPosition: PlaybackPositionSnapshot?
-    private var kirinoCanSeek: Bool {
-        kirinoPosition?.seekCapabilities.byteFraction == .available
+    private var kirinoPosition: PlaybackPositionSnapshot? {
+        didSet { setIfChanged(\.kirinoPositionTraits, KirinoPositionTraits(kirinoPosition)) }
     }
-    private var kirinoCanRestorePosition: Bool {
-        canTogglePlayPause && kirinoPosition?.seekCapabilities.byteFraction == .available
+    private var kirinoPositionTraits = KirinoPositionTraits(nil)
+    private var kirinoCanSeek: Bool { kirinoPositionTraits.canSeekByFraction }
+    private var kirinoCanRestorePosition: Bool { canTogglePlayPause && kirinoCanSeek }
+
+    /// `kirinoPosition`は再生中に毎秒変わる。操作の可否を決める値だけを取り出し、
+    /// 画面にはこちらを読ませる。
+    private struct KirinoPositionTraits: Equatable {
+        let isPreparing: Bool
+        let canSeekByTime: Bool
+        let canSeekByFraction: Bool
+
+        init(_ position: PlaybackPositionSnapshot?) {
+            isPreparing = position?.state == .preparing
+            canSeekByTime = position?.seekCapabilities.elapsed == .available
+            canSeekByFraction = position?.seekCapabilities.byteFraction == .available
+        }
     }
     private struct KirinoProgramContent {
         let present: PlayableProgramOverride
@@ -1196,8 +1212,9 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
                     case .catalog(let catalog):
                         self.updateKirinoServiceID(catalog.serviceID)
                     case .capabilities(let capabilities):
-                        self.kirinoCommercialSkipAvailable =
-                            capabilities.commercialSkip == .available
+                        self.setIfChanged(
+                            \.kirinoCommercialSkipAvailable,
+                            capabilities.commercialSkip == .available)
                         if !self.supportsCommercialSkip { self.resetCommercialBreakNotice() }
                     case .commercialSkip(let event):
                         await self.applyCommercialSkipEvent(event, engine: engine)
@@ -1486,7 +1503,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         }
     }
 
-    private func applyKirinoPosition(_ position: PlaybackPositionSnapshot) {
+    func applyKirinoPosition(_ position: PlaybackPositionSnapshot) {
         guard position.sourceID == kirinoServiceID?.sourceID else { return }
         kirinoPosition = position
         let preservesTimeline = position.state == .preparing
@@ -1521,16 +1538,16 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
 
     private func applyKirinoState(_ state: PlaybackState) {
         guard kirinoPlaybackState != .failed else { return }
-        kirinoPlaybackState = state
+        setIfChanged(\.kirinoPlaybackState, state)
         crashReporter.update { $0.state = state }
         if state != .playing && state != .buffering { dismissCommercialBreakRecommendation() }
-        isKirinoBuffering = state == .buffering
+        setIfChanged(\.isKirinoBuffering, state == .buffering)
         let playing =
             state != .failed && state != .ended
             && (requestedPlayingState
                 ?? (state == .preparing ? isPlaying : state == .playing || state == .buffering))
-        isPlaying = playing
-        playbackStatus.isPlaying = playing
+        setIfChanged(\.isPlaying, playing)
+        setIfChanged(\.playbackStatus.isPlaying, playing)
         if state == .failed {
             resetCommercialBreakNotice()
             _ = finishNativeRecording()
@@ -1548,18 +1565,25 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     }
 
     private func applyKirinoCapabilities(_ capabilities: InputCapabilitySnapshot) {
-        kirinoCommercialSkipAvailable = capabilities.commercialSkip == .available
+        setIfChanged(
+            \.kirinoCommercialSkipAvailable, capabilities.commercialSkip == .available)
         if let duration = capabilities.recordingTime?.duration, duration.valid {
             updateCurrentPlayable { $0.length = Self.kirinoSeconds(duration) }
         }
     }
 
     /// プロパティへ直接書き込むと同じ値でも変更が通知され、画面が作り直される。
-    /// 再生中は毎秒呼ばれるため、値が変わったときだけ書き込む。
+    /// 再生中に毎秒書き込む値は、変わったときだけ書き込む。
+    private func setIfChanged<Value: Equatable>(
+        _ keyPath: ReferenceWritableKeyPath<PlayerState, Value>, _ value: Value
+    ) {
+        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+    }
+
     func updateCurrentPlayable(_ update: (inout Playable) -> Void) {
         guard var playable = currentPlayable else { return }
         update(&playable)
-        if playable != currentPlayable { currentPlayable = playable }
+        setIfChanged(\.currentPlayable, playable)
     }
 
     nonisolated private static func kirinoSeconds(_ time: PlaybackTime) -> Double {
