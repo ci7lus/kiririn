@@ -186,6 +186,16 @@ struct PlayerPlaybackOptionMenuEntries: View {
             Label("再読み込み", systemImage: "arrow.clockwise")
         }
 
+        #if os(iOS)
+            if playerState.kirinoEngine != nil {
+                Button {
+                    playerState.showingMediaInfo = true
+                } label: {
+                    Label(MediaInfoView.title, systemImage: MediaInfoView.icon)
+                }
+            }
+        #endif
+
         if !playerState.availableOverlayPlugins.isEmpty {
             Button {
                 playerState.showingPluginOverlay.toggle()

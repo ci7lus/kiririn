@@ -713,6 +713,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     private var requestedPlayingState: Bool?
     private var playbackTransitionID: UUID?
     var showingPluginOverlay = true
+    var showingMediaInfo = false
     var plugins: [PluginDefinition] = []
     var dataBroadcastSession: DataBroadcastSession? {
         didSet {

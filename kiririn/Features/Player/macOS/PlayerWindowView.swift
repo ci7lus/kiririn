@@ -156,11 +156,11 @@
                         openWindow(id: AppWindowID.mediaInfo.rawValue)
                     } label: {
                         Label(
-                            MediaInfoWindowView_macOS.title,
-                            systemImage: MediaInfoWindowView_macOS.icon)
+                            MediaInfoView.title,
+                            systemImage: MediaInfoView.icon)
                     }
                     .labelStyle(.iconOnly)
-                    .help(MediaInfoWindowView_macOS.title)
+                    .help(MediaInfoView.title)
                 }
             }
         }

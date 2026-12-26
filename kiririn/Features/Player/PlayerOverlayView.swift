@@ -252,6 +252,7 @@ struct PlayerOverlayView_iOS: View {
             cancelScrub()
             isInfoSheetVisible = true
             if newMode == .mini {
+                playerState.showingMediaInfo = false
                 miniEntrySourceMode = oldMode
                 if isLandscapeOrientationLocked {
                     unlockLandscapeOrientation()
@@ -270,6 +271,7 @@ struct PlayerOverlayView_iOS: View {
             if !visible { cancelScrub() }
         }
         .onDisappear {
+            playerState.showingMediaInfo = false
             cancelScrub()
             orientationToggleTask?.cancel()
             orientationToggleTask = nil
@@ -293,6 +295,9 @@ struct PlayerOverlayView_iOS: View {
         }
         .background { BMLTextInputView(session: playerState.dataBroadcastSession) }
         .modifier(PlayerOperationErrorAlert(playerState: playerState))
+        .sheet(isPresented: $playerState.showingMediaInfo) {
+            MediaInfoSheet(playerState: playerState)
+        }
         .onChange(of: playerState.isRecording) { oldValue, newValue in
             if newValue {
                 showCaptureFeedback(text: "録画開始", systemImage: "record.circle.fill")
