@@ -82,6 +82,33 @@ struct PlayerObservationTests {
         #expect(player.playbackTimelineTime == 2)
     }
 
+    @Test func draggingShowsTheTargetTimeUntilReleased() throws {
+        let player = try playerWithPlayable()
+        player.applyKirinoPosition(position(seconds: 10))
+        #expect(player.displayedTimelineTime == 10)
+
+        player.beginScrubbing(at: 0)
+        let notified = notifies(
+            reading: { player.displayedTimelineTime },
+            when: { player.updateScrubbing(to: 0.5) })
+        #expect(notified)
+        #expect(player.displayedTimelineTime == 40)
+
+        player.applyKirinoPosition(position(seconds: 11))
+        #expect(player.displayedTimelineTime == 40)
+
+        _ = player.endScrubbing()
+        #expect(player.displayedTimelineTime == 11)
+    }
+
+    @Test func displayedTimeStaysInsideTheTimelineWhileDragging() throws {
+        let player = try playerWithPlayable()
+        player.applyKirinoPosition(position(seconds: 50))
+        player.beginScrubbing(at: 0)
+        player.updateScrubbing(to: 1)
+        #expect(player.displayedTimelineTime == 60)
+    }
+
     @Test func leavingPreparationNotifiesTheControls() throws {
         let player = try playerWithPlayable()
         player.applyKirinoPosition(position(seconds: 0, state: .preparing))

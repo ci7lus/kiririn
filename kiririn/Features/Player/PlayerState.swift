@@ -759,8 +759,33 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
     /// シークバーをドラッグ中の表示位置。ドラッグ中以外は`nil`です。
     var scrubPosition: Float?
 
+    struct ScrubStart {
+        let position: Float
+        let time: Double
+        let duration: Double
+    }
+    /// ドラッグを始めたときの再生位置。ドラッグ中以外は`nil`です。
+    /// ビューの`@State`に置くと、最初のドラッグで古い値のまま表示されることがある。
+    private(set) var scrubStart: ScrubStart?
+
+    var displayedTimelineTime: Double {
+        guard let scrubPosition, let scrubStart, scrubStart.duration > 0 else {
+            return playbackTimelineTime
+        }
+        let delta = Double(scrubPosition - scrubStart.position) * scrubStart.duration
+        return min(max(0, scrubStart.time + delta), scrubStart.duration)
+    }
+    var displayedTimelineDuration: Double { scrubStart?.duration ?? playbackTimelineDuration }
+    var hasDisplayedTimelineDuration: Bool {
+        scrubStart.map { $0.duration > 0 } ?? hasPlaybackTimelineDuration
+    }
+
     func beginScrubbing(at position: Float) {
         guard position.isFinite else { return }
+        if scrubStart == nil {
+            scrubStart = ScrubStart(
+                position: position, time: playbackTimelineTime, duration: playbackTimelineDuration)
+        }
         isScrubbing = true
         updateScrubbing(to: position)
     }
@@ -774,6 +799,7 @@ final class PlayerState: NSObject, VLCMediaPlayerDelegate, VLCMediaDelegate {
         guard isScrubbing || scrubPosition != nil else { return nil }
         let position = scrubPosition
         scrubPosition = nil
+        scrubStart = nil
         isScrubbing = false
         return position
     }

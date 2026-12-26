@@ -39,12 +39,6 @@ struct PlayerOverlayView_iOS: View {
         let isSplitAtFold: Bool
     }
 
-    private struct ScrubStart {
-        let position: Float
-        let time: Double
-        let duration: Double
-    }
-
     private static let expandedProgressHeight: CGFloat = 2
     private static let expandedSeekThumbHitHeight: CGFloat = 44
     private static let miniPlayerCornerRadius: CGFloat = 14
@@ -79,7 +73,6 @@ struct PlayerOverlayView_iOS: View {
     @State private var isInfoSheetVisible = true
     @State private var lowerTabSelection = "caption"
     @State private var selectedPluginID: UUID?
-    @State private var scrubStart: ScrubStart?
     @State private var seekFeedbackText = ""
     @State private var isSeekFeedbackVisible = false
     @State private var seekFeedbackHideTask: DispatchWorkItem?
@@ -115,26 +108,9 @@ struct PlayerOverlayView_iOS: View {
         self.showsLowerContext = showsLowerContext
     }
 
-    private var displayTime: Double {
-        if playerState.isScrubbing,
-            let pos = playerState.scrubPosition,
-            let scrubStart, scrubStart.duration > 0
-        {
-            let delta = Double(pos - scrubStart.position) * scrubStart.duration
-            return min(max(0, scrubStart.time + delta), scrubStart.duration)
-        }
-        return playerState.playbackTimelineTime
-    }
-
-    private var displayDuration: Double {
-        if playerState.isScrubbing, let scrubStart { return scrubStart.duration }
-        return playerState.playbackTimelineDuration
-    }
-
-    private var hasDisplayDuration: Bool {
-        if playerState.isScrubbing, let scrubStart { return scrubStart.duration > 0 }
-        return playerState.hasPlaybackTimelineDuration
-    }
+    private var displayTime: Double { playerState.displayedTimelineTime }
+    private var displayDuration: Double { playerState.displayedTimelineDuration }
+    private var hasDisplayDuration: Bool { playerState.hasDisplayedTimelineDuration }
 
     private var isSeekActionAvailable: Bool {
         return playerState.isPlaybackSeekable
@@ -2227,16 +2203,9 @@ struct PlayerOverlayView_iOS: View {
         }
     }
 
-    @discardableResult
-    private func beginScrubIfNeeded() -> ScrubStart {
-        if playerState.isScrubbing, let scrubStart { return scrubStart }
-        let start = ScrubStart(
-            position: Float(playerState.playbackTimelineProgress),
-            time: playerState.playbackTimelineTime,
-            duration: playerState.playbackTimelineDuration)
-        scrubStart = start
-        playerState.beginScrubbing(at: start.position)
-        return start
+    private func beginScrubIfNeeded() {
+        guard !playerState.isScrubbing else { return }
+        playerState.beginScrubbing(at: Float(playerState.playbackTimelineProgress))
     }
 
     private func updateScrub(relativeX: CGFloat, availableWidth: CGFloat) {
@@ -2248,7 +2217,8 @@ struct PlayerOverlayView_iOS: View {
 
     private func updateScrubFromThumbDrag(translationX: CGFloat, availableWidth: CGFloat) {
         guard isSeekActionAvailable, availableWidth > 0 else { return }
-        let start = beginScrubIfNeeded()
+        beginScrubIfNeeded()
+        guard let start = playerState.scrubStart else { return }
         let newProgress = min(max(0, CGFloat(start.position) + translationX / availableWidth), 1)
         playerState.updateScrubbing(to: Float(newProgress))
     }
@@ -2257,13 +2227,10 @@ struct PlayerOverlayView_iOS: View {
         if let scrub = playerState.endScrubbing() {
             playerState.seek(to: scrub)
         }
-        scrubStart = nil
     }
 
     private func cancelScrub() {
-        guard scrubStart != nil else { return }
         _ = playerState.endScrubbing()
-        scrubStart = nil
     }
 
     private func seekBarOverlay(horizontalPadding: CGFloat, bottomPadding: CGFloat) -> some View {
