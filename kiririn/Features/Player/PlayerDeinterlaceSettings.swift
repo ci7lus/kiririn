@@ -4,7 +4,6 @@ import KirinoPlayer
 enum PlayerDeinterlaceSettings {
     static let algorithmKey = "kirinoDeinterlaceAlgorithm"
     static let outputKey = "kirinoDeinterlaceOutput"
-    static let inverseTelecineKey = "kirinoInverseTelecineEnabled"
 
     enum Algorithm: String, CaseIterable, Sendable {
         case yadif
@@ -53,7 +52,7 @@ enum PlayerDeinterlaceSettings {
     static func mode(in defaults: UserDefaults = AppEnvironment.defaults) -> DeinterlaceMode {
         DeinterlaceMode(
             algorithm(in: defaults).value, output: output(in: defaults).value,
-            inverseTelecine: defaults.bool(forKey: inverseTelecineKey))
+            inverseTelecine: false)
     }
 }
 

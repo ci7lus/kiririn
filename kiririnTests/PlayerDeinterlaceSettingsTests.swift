@@ -25,14 +25,14 @@ import Testing
         }
     }
 
-    @Test func storedValuesAreCombined() throws {
+    @Test func storedDeinterlaceSettingsApplyWithInverseTelecineOff() throws {
         try withDefaults { defaults in
             defaults.set("bwdif", forKey: PlayerDeinterlaceSettings.algorithmKey)
             defaults.set("perFrame", forKey: PlayerDeinterlaceSettings.outputKey)
-            defaults.set(true, forKey: PlayerDeinterlaceSettings.inverseTelecineKey)
+            defaults.set(true, forKey: "kirinoInverseTelecineEnabled")
             #expect(
                 PlayerDeinterlaceSettings.mode(in: defaults)
-                    == DeinterlaceMode(.bwdif, output: .perFrame, inverseTelecine: true))
+                    == DeinterlaceMode(.bwdif, output: .perFrame, inverseTelecine: false))
         }
     }
 
