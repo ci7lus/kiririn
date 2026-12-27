@@ -6,8 +6,8 @@ struct PlayerSettingsView: View {
         0
     @AppStorage(PlayerDVRSettings.futureMiBKey, store: AppEnvironment.defaults) private
         var futureMiB = 0
-    @AppStorage(PlayerDeinterlaceSettings.algorithmKey, store: AppEnvironment.defaults)
-    private var deinterlaceAlgorithm = PlayerDeinterlaceSettings.algorithm().rawValue
+    @AppStorage(PlayerDeinterlaceSettings.useBWDIFKey, store: AppEnvironment.defaults)
+    private var useBWDIF = false
     @AppStorage(PlayerDeinterlaceSettings.outputKey, store: AppEnvironment.defaults)
     private var deinterlaceOutput = PlayerDeinterlaceSettings.output().rawValue
     #if os(macOS)
@@ -56,11 +56,8 @@ struct PlayerSettingsView: View {
             }
             .disabled(appModel.playbackEngine != .kirino)
             Section {
-                Picker("デインタレース方式", selection: $deinterlaceAlgorithm) {
-                    Text("YADIF").tag(PlayerDeinterlaceSettings.Algorithm.yadif.rawValue)
-                    Text("BWDIF").tag(PlayerDeinterlaceSettings.Algorithm.bwdif.rawValue)
-                }
-                .accessibilityIdentifier("deinterlace.algorithm")
+                Toggle("デインタレース方式としてBWDIFを使用する", isOn: $useBWDIF)
+                    .accessibilityIdentifier("deinterlace.useBWDIF")
                 Picker("デインタレース出力", selection: $deinterlaceOutput) {
                     Text("60fps（フィールドごと）").tag(PlayerDeinterlaceSettings.Output.perField.rawValue)
                     Text("30fps（フレームごと）").tag(PlayerDeinterlaceSettings.Output.perFrame.rawValue)

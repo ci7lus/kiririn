@@ -19,20 +19,22 @@ import Testing
             #expect(expected.algorithm == .yadif)
             #expect(!expected.inverseTelecine)
 
-            defaults.set("unknown", forKey: PlayerDeinterlaceSettings.algorithmKey)
+            defaults.set("bwdif", forKey: "kirinoDeinterlaceAlgorithm")
             defaults.set("unknown", forKey: PlayerDeinterlaceSettings.outputKey)
             #expect(PlayerDeinterlaceSettings.mode(in: defaults) == expected)
         }
     }
 
-    @Test func storedDeinterlaceSettingsApplyWithInverseTelecineOff() throws {
+    @Test(arguments: [false, true])
+    func storedDeinterlaceSettingsApplyWithInverseTelecineOff(useBWDIF: Bool) throws {
         try withDefaults { defaults in
-            defaults.set("bwdif", forKey: PlayerDeinterlaceSettings.algorithmKey)
+            defaults.set(useBWDIF, forKey: PlayerDeinterlaceSettings.useBWDIFKey)
             defaults.set("perFrame", forKey: PlayerDeinterlaceSettings.outputKey)
             defaults.set(true, forKey: "kirinoInverseTelecineEnabled")
             #expect(
                 PlayerDeinterlaceSettings.mode(in: defaults)
-                    == DeinterlaceMode(.bwdif, output: .perFrame, inverseTelecine: false))
+                    == DeinterlaceMode(
+                        useBWDIF ? .bwdif : .yadif, output: .perFrame, inverseTelecine: false))
         }
     }
 
