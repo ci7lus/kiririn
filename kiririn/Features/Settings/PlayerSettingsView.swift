@@ -8,8 +8,6 @@ struct PlayerSettingsView: View {
         var futureMiB = 0
     @AppStorage(PlayerDeinterlaceSettings.algorithmKey, store: AppEnvironment.defaults)
     private var deinterlaceAlgorithm = PlayerDeinterlaceSettings.algorithm().rawValue
-    @AppStorage(PlayerDeinterlaceSettings.inverseTelecineKey, store: AppEnvironment.defaults)
-    private var inverseTelecineEnabled = false
     @AppStorage(PlayerDeinterlaceSettings.outputKey, store: AppEnvironment.defaults)
     private var deinterlaceOutput = PlayerDeinterlaceSettings.output().rawValue
     #if os(macOS)
@@ -68,8 +66,6 @@ struct PlayerSettingsView: View {
                     Text("30fps（フレームごと）").tag(PlayerDeinterlaceSettings.Output.perFrame.rawValue)
                 }
                 .accessibilityIdentifier("deinterlace.output")
-                Toggle("逆テレシネ", isOn: $inverseTelecineEnabled)
-                    .accessibilityIdentifier("deinterlace.inverseTelecine")
             } header: {
                 Text("映像表示")
             }
