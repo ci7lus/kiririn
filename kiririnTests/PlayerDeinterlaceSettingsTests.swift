@@ -35,4 +35,13 @@ import Testing
                     == DeinterlaceMode(.bwdif, output: .perFrame, inverseTelecine: true))
         }
     }
+
+    @Test func appliedProcessingUsesTheSettingsWording() {
+        #expect(VideoProcessing.progressive.label == "適用なし")
+        #expect(
+            VideoProcessing.deinterlaced(.yadif, output: .perField).label == "YADIF（フィールドごと）")
+        #expect(
+            VideoProcessing.deinterlaced(.bwdif, output: .perFrame).label == "BWDIF（フレームごと）")
+        #expect(VideoProcessing.inverseTelecine.label == "逆テレシネ")
+    }
 }

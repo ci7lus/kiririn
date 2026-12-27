@@ -239,7 +239,7 @@ struct KiririnApp: App {
                 }
                 .defaultSize(width: 480, height: 560)
 
-                Window(MediaInfoWindowView_macOS.title, id: AppWindowID.mediaInfo.rawValue) {
+                Window(MediaInfoView.title, id: AppWindowID.mediaInfo.rawValue) {
                     MediaInfoWindowView_macOS()
                         .playerTheme()
                 }
@@ -352,7 +352,7 @@ private struct AppCommands: Commands {
                     openWindow(id: AppWindowID.mediaInfo.rawValue)
                 } label: {
                     Label(
-                        MediaInfoWindowView_macOS.title, systemImage: MediaInfoWindowView_macOS.icon
+                        MediaInfoView.title, systemImage: MediaInfoView.icon
                     )
                 }
                 .disabled(appModel.focusedPlayerState?.kirinoEngine == nil)

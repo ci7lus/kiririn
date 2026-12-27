@@ -7,6 +7,14 @@ import SwiftUI
 import UIKit
 import VLCKit
 
+/// 毎秒進む再生時刻の表示を包む。
+/// 時刻を読むのがこのビューになるため、更新のたびにプレイヤー全体が作り直されない。
+private struct PlaybackTimeContent<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View { content() }
+}
+
 @MainActor
 struct PlayerOverlayView_iOS: View {
     private enum MiniPlayerCorner {
@@ -29,12 +37,6 @@ struct PlayerOverlayView_iOS: View {
         let lowerBackgroundTop: CGFloat
         let lowerContextTop: CGFloat
         let isSplitAtFold: Bool
-    }
-
-    private struct ScrubStart {
-        let position: Float
-        let time: Double
-        let duration: Double
     }
 
     private static let expandedProgressHeight: CGFloat = 2
@@ -71,7 +73,6 @@ struct PlayerOverlayView_iOS: View {
     @State private var isInfoSheetVisible = true
     @State private var lowerTabSelection = "caption"
     @State private var selectedPluginID: UUID?
-    @State private var scrubStart: ScrubStart?
     @State private var seekFeedbackText = ""
     @State private var isSeekFeedbackVisible = false
     @State private var seekFeedbackHideTask: DispatchWorkItem?
@@ -107,21 +108,9 @@ struct PlayerOverlayView_iOS: View {
         self.showsLowerContext = showsLowerContext
     }
 
-    private var displayTime: Double {
-        if playerState.isScrubbing,
-            let pos = playerState.scrubPosition,
-            let scrubStart, scrubStart.duration > 0
-        {
-            let delta = Double(pos - scrubStart.position) * scrubStart.duration
-            return min(max(0, scrubStart.time + delta), scrubStart.duration)
-        }
-        return playerState.playbackTimelineTime
-    }
-
-    private var displayDuration: Double {
-        if playerState.isScrubbing, let scrubStart { return scrubStart.duration }
-        return playerState.playbackTimelineDuration
-    }
+    private var displayTime: Double { playerState.displayedTimelineTime }
+    private var displayDuration: Double { playerState.displayedTimelineDuration }
+    private var hasDisplayDuration: Bool { playerState.hasDisplayedTimelineDuration }
 
     private var isSeekActionAvailable: Bool {
         return playerState.isPlaybackSeekable
@@ -263,6 +252,7 @@ struct PlayerOverlayView_iOS: View {
             cancelScrub()
             isInfoSheetVisible = true
             if newMode == .mini {
+                playerState.showingMediaInfo = false
                 miniEntrySourceMode = oldMode
                 if isLandscapeOrientationLocked {
                     unlockLandscapeOrientation()
@@ -281,6 +271,7 @@ struct PlayerOverlayView_iOS: View {
             if !visible { cancelScrub() }
         }
         .onDisappear {
+            playerState.showingMediaInfo = false
             cancelScrub()
             orientationToggleTask?.cancel()
             orientationToggleTask = nil
@@ -304,6 +295,9 @@ struct PlayerOverlayView_iOS: View {
         }
         .background { BMLTextInputView(session: playerState.dataBroadcastSession) }
         .modifier(PlayerOperationErrorAlert(playerState: playerState))
+        .sheet(isPresented: $playerState.showingMediaInfo) {
+            MediaInfoSheet(playerState: playerState)
+        }
         .onChange(of: playerState.isRecording) { oldValue, newValue in
             if newValue {
                 showCaptureFeedback(text: "録画開始", systemImage: "record.circle.fill")
@@ -993,7 +987,7 @@ struct PlayerOverlayView_iOS: View {
     }
 
     private var showsSeekTransportControls: Bool {
-        (playerState.showsPlaybackTimeline && displayDuration > 0)
+        (playerState.showsPlaybackTimeline && hasDisplayDuration)
             || playerState.commercialSkipControl != nil
     }
 
@@ -1120,7 +1114,7 @@ struct PlayerOverlayView_iOS: View {
     }
 
     private func handleDoubleTapInVideoArea(_ action: () -> Void) {
-        guard isSeekActionAvailable && displayDuration > 0 else { return }
+        guard isSeekActionAvailable && hasDisplayDuration else { return }
         tapWindowResetTask?.cancel()
         tapWindowResetTask = nil
         if let initialState = tapWindowInitialControlsState, tapWindowCount > 0 {
@@ -1132,7 +1126,7 @@ struct PlayerOverlayView_iOS: View {
     }
 
     @MainActor
-    func dIcon() -> UIImage? {
+    static let dataBroadcastIcon: UIImage? = {
         let renderer = ImageRenderer(
             content:
                 Text("d")
@@ -1143,7 +1137,7 @@ struct PlayerOverlayView_iOS: View {
         renderer.scale = UIScreen.main.scale
 
         return renderer.uiImage?.withRenderingMode(.alwaysTemplate)
-    }
+    }()
 
     @ViewBuilder
     private func lowerContextList<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -1207,7 +1201,7 @@ struct PlayerOverlayView_iOS: View {
                     Label {
                         Text("データ放送")
                     } icon: {
-                        if let uiImage = dIcon() {
+                        if let uiImage = Self.dataBroadcastIcon {
                             Image(uiImage: uiImage)
                         }
                     }
@@ -2214,16 +2208,9 @@ struct PlayerOverlayView_iOS: View {
         }
     }
 
-    @discardableResult
-    private func beginScrubIfNeeded() -> ScrubStart {
-        if playerState.isScrubbing, let scrubStart { return scrubStart }
-        let start = ScrubStart(
-            position: Float(playerState.playbackTimelineProgress),
-            time: playerState.playbackTimelineTime,
-            duration: playerState.playbackTimelineDuration)
-        scrubStart = start
-        playerState.beginScrubbing(at: start.position)
-        return start
+    private func beginScrubIfNeeded() {
+        guard !playerState.isScrubbing else { return }
+        playerState.beginScrubbing(at: Float(playerState.playbackTimelineProgress))
     }
 
     private func updateScrub(relativeX: CGFloat, availableWidth: CGFloat) {
@@ -2235,7 +2222,8 @@ struct PlayerOverlayView_iOS: View {
 
     private func updateScrubFromThumbDrag(translationX: CGFloat, availableWidth: CGFloat) {
         guard isSeekActionAvailable, availableWidth > 0 else { return }
-        let start = beginScrubIfNeeded()
+        beginScrubIfNeeded()
+        guard let start = playerState.scrubStart else { return }
         let newProgress = min(max(0, CGFloat(start.position) + translationX / availableWidth), 1)
         playerState.updateScrubbing(to: Float(newProgress))
     }
@@ -2244,13 +2232,10 @@ struct PlayerOverlayView_iOS: View {
         if let scrub = playerState.endScrubbing() {
             playerState.seek(to: scrub)
         }
-        scrubStart = nil
     }
 
     private func cancelScrub() {
-        guard scrubStart != nil else { return }
         _ = playerState.endScrubbing()
-        scrubStart = nil
     }
 
     private func seekBarOverlay(horizontalPadding: CGFloat, bottomPadding: CGFloat) -> some View {
@@ -2277,20 +2262,20 @@ struct PlayerOverlayView_iOS: View {
     {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                if playerState.showsPlaybackTimeline && displayDuration > 0 {
-                    Text(
-                        "\(displayTime.playerTimeString) / \(displayDuration.playerTimeString)"
-                    )
-                    .font(.system(size: 13, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                } else if playerState.showsPlaybackTimeline && displayDuration <= 0
-                    && displayTime > 0
-                {
-                    Text(displayTime.playerTimeString)
+                PlaybackTimeContent {
+                    if playerState.showsPlaybackTimeline && displayDuration > 0 {
+                        Text(
+                            "\(displayTime.playerTimeString) / \(displayDuration.playerTimeString)"
+                        )
                         .font(.system(size: 13, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(.white)
+                    } else if playerState.showsPlaybackTimeline && displayTime > 0 {
+                        Text(displayTime.playerTimeString)
+                            .font(.system(size: 13, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                    }
                 }
                 Spacer()
                 #if os(macOS)
@@ -2431,12 +2416,17 @@ struct PlayerOverlayView_iOS: View {
             }
 
             HStack {
-                if playerState.showsPlaybackTimeline && (displayDuration > 0 || displayTime > 0) {
-                    Text(displayTime.playerTimeString)
+                PlaybackTimeContent {
+                    if playerState.showsPlaybackTimeline && (displayDuration > 0 || displayTime > 0)
+                    {
+                        Text(displayTime.playerTimeString)
+                    }
                 }
                 Spacer()
-                if playerState.showsPlaybackTimeline && displayDuration > 0 {
-                    Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
+                PlaybackTimeContent {
+                    if playerState.showsPlaybackTimeline && displayDuration > 0 {
+                        Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
+                    }
                 }
             }
             .font(.caption.bold())
@@ -2456,16 +2446,20 @@ struct PlayerOverlayView_iOS: View {
     {
         if playerState.showsPlaybackTimeline {
             HStack(spacing: 14) {
-                if displayDuration > 0 || displayTime > 0 {
-                    Text(displayTime.playerTimeString)
-                        .frame(width: 52, alignment: .leading)
+                PlaybackTimeContent {
+                    if displayDuration > 0 || displayTime > 0 {
+                        Text(displayTime.playerTimeString)
+                            .frame(width: 52, alignment: .leading)
+                    }
                 }
 
                 glassSeekTrack(trackHeight: playerState.isScrubbing ? 8 : 6, showsThumb: false)
 
-                if displayDuration > 0 {
-                    Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
-                        .frame(width: 56, alignment: .trailing)
+                PlaybackTimeContent {
+                    if displayDuration > 0 {
+                        Text("-\(max(0, displayDuration - displayTime).playerTimeString)")
+                            .frame(width: 56, alignment: .trailing)
+                    }
                 }
             }
             .font(.system(size: 15, weight: .semibold))
@@ -2886,10 +2880,11 @@ struct PlayerInfoSheet: View {
     @ViewBuilder
     private var sheet: some View {
         if #available(iOS 26, *) {
-            let shape = UnevenRoundedRectangle(topLeadingRadius: 48, topTrailingRadius: 48)
+            // ガラス効果は隣の映像も取り込むため、映像が更新されるたびに画面全体が合成し直され、
+            // 電池を消費する。標準のぼかしは映像を取り込まない。
             infoSheetContent
-                .clipShape(shape)
-                .glassEffect(.regular, in: shape)
+                .background(.regularMaterial)
+                .clipShape(.rect(topLeadingRadius: 48, topTrailingRadius: 48))
         } else {
             infoSheetContent
                 .background(Color.kiririnSystemBackground)

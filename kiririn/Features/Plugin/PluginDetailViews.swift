@@ -177,6 +177,17 @@ struct PluginManifestPresentation {
 struct PluginManifestInfoSections: View {
     let info: PluginManifestPresentation
 
+    private var supportedAreasText: String {
+        guard let areas = info.displayAreas, !areas.isEmpty else { return "すべて" }
+        return areas.map(\.localizedName).joined(separator: " / ")
+    }
+
+    private var requestedPermissionsText: String {
+        info.requestedPermissions
+            .map { PluginPermission.localizedName(for: $0) ?? $0 }
+            .joined(separator: " / ")
+    }
+
     var body: some View {
         metadataSection
         descriptionSection
@@ -222,38 +233,15 @@ struct PluginManifestInfoSections: View {
                     .foregroundStyle(.secondary)
             }
             LabeledContent("対応機能") {
-                if let areas = info.displayAreas, !areas.isEmpty {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        ForEach(areas.indices, id: \.self) { index in
-                            if index > 0 {
-                                Text("/")
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text(areas[index].localizedName)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } else {
-                    Text("すべて")
-                        .foregroundStyle(.secondary)
-                }
+                Text(supportedAreasText)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
             }
             if !info.requestedPermissions.isEmpty {
                 LabeledContent("権限") {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        ForEach(info.requestedPermissions.indices, id: \.self) { index in
-                            if index > 0 {
-                                Text("/")
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text(
-                                PluginPermission.localizedName(
-                                    for: info.requestedPermissions[index]
-                                ) ?? info.requestedPermissions[index]
-                            )
-                            .foregroundStyle(.secondary)
-                        }
-                    }
+                    Text(requestedPermissionsText)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
                 }
             }
             LabeledContent("バックグラウンド") {

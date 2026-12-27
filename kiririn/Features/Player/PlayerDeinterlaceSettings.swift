@@ -56,3 +56,24 @@ enum PlayerDeinterlaceSettings {
             inverseTelecine: defaults.bool(forKey: inverseTelecineKey))
     }
 }
+
+extension VideoProcessing {
+    var label: String {
+        switch self {
+        case .progressive: return "適用なし"
+        case .deinterlaced(let algorithm, let output):
+            let method =
+                switch algorithm {
+                case .yadif: "YADIF"
+                case .bwdif: "BWDIF"
+                }
+            let unit =
+                switch output {
+                case .perField: "フィールドごと"
+                case .perFrame: "フレームごと"
+                }
+            return "\(method)（\(unit)）"
+        case .inverseTelecine: return "逆テレシネ"
+        }
+    }
+}
